@@ -4,6 +4,7 @@ const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const helmet = require('helmet');
 const { initDb } = require('./db');
+const { startInterviewReminders } = require('./services/interviewReminders');
 const authRoutes = require('./routes/auth');
 const adminRoutes = require('./routes/admin');
 const opportunityRoutes = require('./routes/opportunities');
@@ -122,4 +123,7 @@ app.use(notFound);
 app.use(errorHandler);
 
 const port = process.env.PORT || 4000;
-app.listen(port, () => console.log(`API listening on port ${port}`));
+app.listen(port, () => {
+  console.log(`API listening on port ${port}`);
+  startInterviewReminders();
+});

@@ -4,6 +4,8 @@ const { asyncHandler, httpError } = require('../utils/errors');
 const { requireAuth, requireApprovedProfessor } = require('../middleware/auth');
 const { asString, validateReview, normalizeApplicationStatus, REVIEW_STATUSES } = require('../utils/validation');
 const { createNotification } = require('../utils/notify');
+const { queueEmail } = require('../services/email');
+const { emailApplicationStatus } = require('../services/notificationEmails');
 
 const router = express.Router();
 
@@ -189,6 +191,12 @@ router.patch('/professor/applications/:applicationId/review', requireAuth, requi
     if (payload) {
       await createNotification({ userId: application.student_id, ...payload, linkUrl: '/applications' });
     }
+    // Shortlisted ("moving forward"), accepted and rejected are also emailed.
+    queueEmail(() => emailApplicationStatus({
+      studentId: application.student_id,
+      opportunityTitle: application.title,
+      status: newStatus,
+    }));
   }
 
   const updated = await get(

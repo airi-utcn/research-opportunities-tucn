@@ -165,6 +165,9 @@ function initDb() {
       ['cancelled_at', 'TEXT'],
       ['professor_feedback', 'TEXT'],
       ['updated_at', 'TEXT'],
+      // Email notifications: reminder bookkeeping and calendar update order.
+      ['reminder_sent_at', 'TEXT'],
+      ['ics_sequence', 'INTEGER DEFAULT 0'],
     ]);
   });
 }
