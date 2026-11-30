@@ -23,21 +23,6 @@ function cleanUser(row) {
   };
 }
 
-function validateSignup(body) {
-  const name = asString(body.name);
-  const email = asString(body.email).toLowerCase();
-  const password = typeof body.password === 'string' ? body.password : '';
-  const role = asString(body.role);
-  const department = asString(body.department) || null;
-
-  if (!name || name.length > 120) return 'Name is required and must be under 120 characters';
-  if (!isEmail(email) || email.length > 254) return 'A valid email is required';
-  if (password.length < 8 || password.length > 128) return 'Password must be 8-128 characters';
-  if (!ROLES.has(role) || role === 'admin') return 'Public signup is only available for students and professors';
-  if (department && department.length > 160) return 'Department must be under 160 characters';
-  return null;
-}
-
 function validateLogin(body) {
   const email = asString(body.email).toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';
@@ -122,7 +107,6 @@ module.exports = {
   asString,
   isEmail,
   cleanUser,
-  validateSignup,
   validateLogin,
   validateOpportunity,
   validateApplication,

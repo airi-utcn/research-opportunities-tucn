@@ -81,7 +81,10 @@ function getMicrosoftAuthConfig() {
 
   const baseUrl = getPublicBaseUrl();
   const allowedEmailDomains = parseList(process.env.AUTH_ALLOWED_EMAIL_DOMAINS || 'utcluj.ro');
+  // Role domains match exactly (no subdomains): the email domain alone decides
+  // who is a student and who is a professor.
   const studentEmailDomains = parseList(process.env.AUTH_STUDENT_EMAIL_DOMAINS || 'student.utcluj.ro');
+  const professorEmailDomains = parseList(process.env.AUTH_PROFESSOR_EMAIL_DOMAINS || 'cs.utcluj.ro');
 
   return {
     issuer,
@@ -94,6 +97,7 @@ function getMicrosoftAuthConfig() {
     providerLabel: clean(process.env.AUTH_PROVIDER_LABEL) || 'Continue with UTCN account',
     allowedEmailDomains,
     studentEmailDomains,
+    professorEmailDomains,
   };
 }
 
@@ -252,6 +256,12 @@ function emailMatchesDomains(email, domains) {
   return domains.some(allowed => domain === allowed || domain.endsWith(`.${allowed}`));
 }
 
+// True only when the email's domain is exactly one of `domains`.
+function emailDomainIs(email, domains) {
+  const domain = String(email).split('@')[1];
+  return !!domain && domains.includes(domain);
+}
+
 async function resolveAuthenticatedIdentity({ config, metadata, tokens, claims }) {
   const profile = await fetchUserInfo({ metadata, tokens });
   const email = pickEmail(claims, profile);
@@ -337,6 +347,7 @@ module.exports = {
   verifyIdToken,
   resolveAuthenticatedIdentity,
   emailMatchesDomains,
+  emailDomainIs,
   sealTransaction,
   unsealTransaction,
   safeReturnTo,

@@ -167,13 +167,6 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
-  // "Create professor account" CTA: open the login/signup screen with the
-  // professor role preselected in signup mode.
-  const goToProfessorSignup = () => {
-    setShowUserMenu(false);
-    setView('login');
-    window.history.pushState({}, '', '/login?role=professor&signup=1');
-  };
 
   // Send approved professors / admins to their dashboard. Admins have a stable
   // /admin URL; professor dashboards have no dedicated path in this app, so we
@@ -209,38 +202,6 @@ export default function App() {
 
     setView(fallbackView);
     pushPath(fallbackView === 'dashboard' && user.role === 'admin' ? '/admin' : '/');
-  };
-
-  const handleSignup = (data: { name: string; role: 'student' | 'professor' | 'admin'; department?: string; email?: string; password?: string }) => {
-    // Call backend API to create the user
-    (async () => {
-      try {
-        const res = await apiFetch('/api/signup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: data.name, email: data.email, password: data.password, role: data.role, department: data.department }),
-        });
-        const json = await res.json();
-        if (!res.ok) {
-          alert(json.error || 'Signup failed');
-          return;
-        }
-        const newUser = normalizeUser(json.user || json);
-        if (newUser.role === 'student') {
-          setCurrentUser(newUser);
-          currentUserRef.current = newUser;
-          continuePendingApply(newUser, 'list');
-          await completePendingSave();
-        } else if (newUser.role === 'professor') {
-          alert('Professor account created and pending admin approval. An admin must approve the account before you can post.');
-        } else if (newUser.role === 'admin') {
-          alert('Admin accounts cannot be created through public signup.');
-        }
-      } catch (err) {
-        console.error(err);
-        alert('Signup failed — check console for details');
-      }
-    })();
   };
 
   const handleLoginEmail = async (email: string, password: string, role: 'student' | 'professor' | 'admin') => {
@@ -757,7 +718,7 @@ export default function App() {
     // '/login' lets the session restore pick the user's home view.
     const pendingOpportunityId = pendingApplyOpportunityId || pendingQuestionOpportunityId || pendingSaveOpportunityId;
     const microsoftReturnTo = pendingOpportunityId ? `/opportunities/${encodeURIComponent(pendingOpportunityId)}` : '/login';
-    return <LoginView handleLoginEmail={handleLoginEmail} handleSignup={handleSignup} microsoftReturnTo={microsoftReturnTo} />;
+    return <LoginView handleLoginEmail={handleLoginEmail} microsoftReturnTo={microsoftReturnTo} />;
   }
 
   return (
@@ -874,7 +835,7 @@ export default function App() {
           ) : view === 'forProfessors' ? (
             <ForProfessors
               currentUser={currentUser}
-              onCreateAccount={goToProfessorSignup}
+              onCreateAccount={goToLogin}
               onGoToDashboard={goToDashboard}
               onBrowse={goToList}
             />

@@ -18,14 +18,14 @@ const features = [
 ];
 
 function ProfessorCta({ currentUser, onCreateAccount, onGoToDashboard, onBrowse }: Props) {
-  // Logged out — invite the visitor to create a professor account.
+  // Logged out — invite the visitor to sign in with their UTCN account.
   if (!currentUser) {
     return (
       <button
         onClick={onCreateAccount}
         className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-utcn-primary text-white text-sm font-semibold hover:bg-utcn-primary-dark transition-colors"
       >
-        Create professor account
+        Sign in with UTCN account
         <ArrowRight size={16} />
       </button>
     );
@@ -96,7 +96,7 @@ export default function ForProfessors(props: Props) {
         <p className="text-[11px] font-bold tracking-widest uppercase text-white/60 mb-2">AIRi@UTCN</p>
         <h1 className="font-display text-3xl sm:text-4xl tracking-tight">For Professors</h1>
         <p className="text-white/70 text-sm mt-2 max-w-2xl leading-relaxed">
-          Recruit motivated students for your research projects. Professor and research-coordinator accounts are reviewed by an admin before publishing, keeping the platform trusted for everyone.
+          Recruit motivated students for your research projects. Sign in with your @cs.utcluj.ro Microsoft account and you can publish right away.
         </p>
       </div>
 
@@ -119,9 +119,9 @@ export default function ForProfessors(props: Props) {
 
       {/* Approval note + CTA */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 text-center">
-        <h3 className="font-bold text-gray-900">Accounts need admin approval</h3>
+        <h3 className="font-bold text-gray-900">Sign in with your UTCN account</h3>
         <p className="text-sm text-gray-500 mt-1 mb-4 max-w-xl mx-auto">
-          After signing up as a professor, an admin reviews your account. Once approved, you can publish opportunities and review applicants.
+          @cs.utcluj.ro accounts can publish opportunities and review applicants immediately. Other UTCN staff accounts are reviewed by an administrator first.
         </p>
         <ProfessorCta {...props} />
       </div>

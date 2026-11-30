@@ -11,15 +11,15 @@ async function createNotification({ userId, type, title, message, linkUrl }) {
   ).catch(err => console.error('Failed to create notification', err));
 }
 
-// Tells every admin that a professor account is waiting for approval. Used by
-// both password signup and the first Microsoft sign-in of a staff account.
+// Tells every admin that a UTCN account outside the student/professor email
+// domains signed in for the first time and needs manual approval.
 async function notifyAdminsOfPendingProfessor({ name, email }) {
   const admins = await all("SELECT id FROM users WHERE role = 'admin'").catch(() => []);
   await Promise.all(admins.map(admin => createNotification({
     userId: admin.id,
     type: 'professor_pending',
     title: 'Professor Pending Approval',
-    message: `${name} (${email}) signed up as a professor and is awaiting approval.`,
+    message: `${name} (${email}) signed in with a UTCN account and is awaiting approval to publish opportunities.`,
     linkUrl: '/admin',
   })));
 }

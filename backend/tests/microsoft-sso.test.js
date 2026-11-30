@@ -145,6 +145,16 @@ async function signIn(claims, { returnTo, tamper = {} } = {}) {
   return { jar, location: callback.headers.get('location') };
 }
 
+async function passwordLogin(email, password) {
+  const csrf = new Jar();
+  const { csrfToken } = await (await get('/api/csrf-token', csrf)).json();
+  return fetch(`${API}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: csrf.header(), 'x-csrf-token': csrfToken },
+    body: JSON.stringify({ email, password }),
+  });
+}
+
 async function me(jar) {
   const res = await get('/api/me', jar);
   return res.ok ? (await res.json()).user : null;
@@ -178,6 +188,7 @@ before(async () => {
       AUTH_REDIRECT_URI: REDIRECT_URI,
       AUTH_ALLOWED_EMAIL_DOMAINS: 'utcluj.ro',
       AUTH_STUDENT_EMAIL_DOMAINS: 'student.utcluj.ro',
+      AUTH_PROFESSOR_EMAIL_DOMAINS: 'cs.utcluj.ro',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -227,42 +238,83 @@ test('a student account is created, approved and signed in, then returned to the
   assert.equal(again.location, `${API}/login`, 'default returnTo lets the SPA pick the home view');
 });
 
-test('a staff account becomes a pending professor with no session, and admins are notified', async () => {
+test('a cs.utcluj.ro account is an approved professor straight away', async () => {
+  const { jar } = await signIn(claimsFor('ion.ionescu@cs.utcluj.ro', 'oid-prof-1', 'Ion Ionescu'));
+  const user = await me(jar);
+  assert.equal(user.role, 'professor');
+  assert.equal(user.approved, true);
+});
+
+test('a subdomain of cs.utcluj.ro is not treated as a professor domain', async () => {
+  const { location } = await signIn(claimsFor('x@lab.cs.utcluj.ro', 'oid-lab'));
+  assert.equal(location, `${API}/login?authError=pending`);
+});
+
+test('another UTCN account needs manual approval: no session, admins notified, then allowed', async () => {
   const admin = await sql('run', "INSERT INTO users (name,email,role,approved) VALUES ('Admin','admin-sso@utcluj.ro','admin',1)");
-  const { jar, location } = await signIn(claimsFor('ion.ionescu@cs.utcluj.ro', 'oid-prof-1', 'Ion Ionescu'));
+  const { jar, location } = await signIn(claimsFor('secretariat@campus.utcluj.ro', 'oid-staff-1', 'Secretariat'));
   assert.equal(location, `${API}/login?authError=pending`);
   assert.equal(await me(jar), null);
 
-  const [row] = await sql('all', "SELECT role, approved, password FROM users WHERE email = 'ion.ionescu@cs.utcluj.ro'");
+  const [row] = await sql('all', "SELECT role, approved, password FROM users WHERE email = 'secretariat@campus.utcluj.ro'");
   assert.deepEqual({ ...row }, { role: 'professor', approved: 0, password: null });
-  const notes = await sql('all', "SELECT type FROM notifications WHERE user_id = ?", [String(admin.lastID)]);
+  const notes = await sql('all', 'SELECT type FROM notifications WHERE user_id = ?', [String(admin.lastID)]);
   assert.ok(notes.some(n => n.type === 'professor_pending'));
 
-  // Once approved, the professor can sign in.
-  await sql('run', "UPDATE users SET approved = 1 WHERE email = 'ion.ionescu@cs.utcluj.ro'");
-  const approved = await signIn(claimsFor('ion.ionescu@cs.utcluj.ro', 'oid-prof-1'));
-  assert.equal((await me(approved.jar)).role, 'professor');
+  // After an admin approves the account, the approval survives later sign-ins.
+  await sql('run', "UPDATE users SET approved = 1 WHERE email = 'secretariat@campus.utcluj.ro'");
+  for (let i = 0; i < 2; i += 1) {
+    const approved = await signIn(claimsFor('secretariat@campus.utcluj.ro', 'oid-staff-1'));
+    assert.equal((await me(approved.jar)).role, 'professor');
+  }
 });
 
-test('an existing password account is linked by email and keeps its role and password', async () => {
+test('an existing password account is linked by email, and password login is now admin-only', async () => {
   const hash = bcrypt.hashSync('correct horse battery', 4);
   await sql('run', "INSERT INTO users (name,email,role,password,approved) VALUES ('Maria','maria@campus.utcluj.ro','professor',?,1)", [hash]);
   const { jar } = await signIn(claimsFor('maria@campus.utcluj.ro', 'oid-maria'));
-  const user = await me(jar);
-  assert.equal(user.role, 'professor');
+  assert.equal((await me(jar)).role, 'professor', 'an admin-approved account outside the role domains keeps its role');
 
   const [row] = await sql('all', "SELECT auth_provider, external_id FROM users WHERE email = 'maria@campus.utcluj.ro'");
   assert.deepEqual({ ...row }, { auth_provider: 'microsoft', external_id: 'oid-maria' });
 
+  const login = await passwordLogin('maria@campus.utcluj.ro', 'correct horse battery');
+  assert.equal(login.status, 403);
+  assert.match((await login.json()).error, /Microsoft/);
+});
+
+test('the email domain is re-applied on every sign-in', async () => {
+  // A PhD student previously approved as a professor becomes a student.
+  await sql('run', "INSERT INTO users (name,email,role,approved) VALUES ('PhD','phd@student.utcluj.ro','professor',1)");
+  let session = await signIn(claimsFor('phd@student.utcluj.ro', 'oid-phd'));
+  assert.equal((await me(session.jar)).role, 'student');
+
+  // A cs.utcluj.ro account that was a student or pending becomes an approved professor.
+  await sql('run', "INSERT INTO users (name,email,role,approved) VALUES ('Cs','cs.person@cs.utcluj.ro','student',1)");
+  session = await signIn(claimsFor('cs.person@cs.utcluj.ro', 'oid-cs-person'));
+  assert.deepEqual(
+    { role: (await me(session.jar)).role, approved: (await me(session.jar)).approved },
+    { role: 'professor', approved: true }
+  );
+});
+
+test('an admin keeps the admin role and can still use the break-glass password login', async () => {
+  const hash = bcrypt.hashSync('admin-password-123', 4);
+  await sql('run', "INSERT INTO users (name,email,role,password,approved) VALUES ('Boss','boss@cs.utcluj.ro','admin',?,1)", [hash]);
+  const { jar } = await signIn(claimsFor('boss@cs.utcluj.ro', 'oid-boss'));
+  assert.equal((await me(jar)).role, 'admin');
+  assert.equal((await passwordLogin('boss@cs.utcluj.ro', 'admin-password-123')).status, 200);
+});
+
+test('public signup no longer exists', async () => {
   const csrf = new Jar();
-  const tokenRes = await get('/api/csrf-token', csrf);
-  const { csrfToken } = await tokenRes.json();
-  const login = await fetch(`${API}/api/login`, {
+  const { csrfToken } = await (await get('/api/csrf-token', csrf)).json();
+  const res = await fetch(`${API}/api/signup`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', cookie: csrf.header(), 'x-csrf-token': csrfToken },
-    body: JSON.stringify({ email: 'maria@campus.utcluj.ro', password: 'correct horse battery' }),
+    body: JSON.stringify({ name: 'X', email: 'x@gmail.com', password: 'password123', role: 'professor' }),
   });
-  assert.equal(login.status, 200);
+  assert.equal(res.status, 404);
 });
 
 test('a different Microsoft identity cannot take over a linked email', async () => {
@@ -272,14 +324,7 @@ test('a different Microsoft identity cannot take over a linked email', async () 
 });
 
 test('password login for an SSO-only account fails cleanly instead of crashing', async () => {
-  const csrf = new Jar();
-  const { csrfToken } = await (await get('/api/csrf-token', csrf)).json();
-  const login = await fetch(`${API}/api/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', cookie: csrf.header(), 'x-csrf-token': csrfToken },
-    body: JSON.stringify({ email: 'ana.pop@student.utcluj.ro', password: 'anything-at-all' }),
-  });
-  assert.equal(login.status, 401);
+  assert.equal((await passwordLogin('ana.pop@student.utcluj.ro', 'anything-at-all')).status, 401);
 });
 
 test('rejects emails outside utcluj.ro, including look-alike domains', async () => {

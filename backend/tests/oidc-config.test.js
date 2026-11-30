@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { getMicrosoftAuthConfig, AuthConfigurationError, emailMatchesDomains, safeReturnTo } = require('../services/oidc');
+const { getMicrosoftAuthConfig, AuthConfigurationError, emailMatchesDomains, emailDomainIs, safeReturnTo } = require('../services/oidc');
 
 const KEYS = ['AUTH_MICROSOFT_TENANT_ID', 'AUTH_OIDC_ISSUER', 'AUTH_CLIENT_ID', 'AUTH_CLIENT_SECRET', 'AUTH_URL',
-  'PUBLIC_APP_URL', 'AUTH_REDIRECT_URI', 'AUTH_ALLOWED_EMAIL_DOMAINS', 'AUTH_STUDENT_EMAIL_DOMAINS'];
+  'PUBLIC_APP_URL', 'AUTH_REDIRECT_URI', 'AUTH_ALLOWED_EMAIL_DOMAINS', 'AUTH_STUDENT_EMAIL_DOMAINS', 'AUTH_PROFESSOR_EMAIL_DOMAINS'];
 
 function withEnv(values, fn) {
   const saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]));
@@ -39,6 +39,7 @@ test('the tenant ID produces the tenant-specific issuer and production redirect 
     assert.equal(config.redirectUri, 'https://ro.utcluj.ro/api/auth/microsoft/callback');
     assert.deepEqual(config.allowedEmailDomains, ['utcluj.ro']);
     assert.deepEqual(config.studentEmailDomains, ['student.utcluj.ro']);
+    assert.deepEqual(config.professorEmailDomains, ['cs.utcluj.ro']);
   });
 });
 
@@ -48,6 +49,12 @@ test('domain matching accepts the domain and its subdomains only', () => {
   assert.equal(emailMatchesDomains('a@notutcluj.ro', ['utcluj.ro']), false);
   assert.equal(emailMatchesDomains('a@utcluj.ro.evil.com', ['utcluj.ro']), false);
   assert.equal(emailMatchesDomains('a@cs.utcluj.ro', ['student.utcluj.ro']), false);
+});
+
+test('role domains match exactly', () => {
+  assert.equal(emailDomainIs('a@cs.utcluj.ro', ['cs.utcluj.ro']), true);
+  assert.equal(emailDomainIs('a@lab.cs.utcluj.ro', ['cs.utcluj.ro']), false);
+  assert.equal(emailDomainIs('a@utcluj.ro', ['cs.utcluj.ro']), false);
 });
 
 test('returnTo only keeps same-site relative paths', () => {
