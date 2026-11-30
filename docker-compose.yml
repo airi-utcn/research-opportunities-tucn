@@ -44,6 +44,14 @@ services:
       - ADMIN_INITIAL_PASSWORD=${ADMIN_INITIAL_PASSWORD:-}
       - ADMIN_NAME=${ADMIN_NAME:-AIRi Admin}
       - RESET_ADMIN_PASSWORD=${RESET_ADMIN_PASSWORD:-false}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_SECURE=${SMTP_SECURE:-}
+      - SMTP_USERNAME=${SMTP_USERNAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_DEFAULT_FROM=${SMTP_DEFAULT_FROM:-AIRi@UTCN Research Opportunities <no-reply@utcluj.ro>}
+      - PUBLIC_APP_URL=${PUBLIC_APP_URL:-https://ro.utcluj.ro}
+      - INTERVIEW_REMINDER_HOURS=${INTERVIEW_REMINDER_HOURS:-24}
     volumes:
       - tucn_api_data:/data
     depends_on:
