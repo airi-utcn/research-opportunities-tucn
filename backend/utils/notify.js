@@ -1,4 +1,4 @@
-const { run } = require('../db');
+const { run, all } = require('../db');
 
 // Best-effort notification creation. A failure here must never block the
 // underlying action (applying, answering, approving, etc.), so errors are
@@ -11,4 +11,17 @@ async function createNotification({ userId, type, title, message, linkUrl }) {
   ).catch(err => console.error('Failed to create notification', err));
 }
 
-module.exports = { createNotification };
+// Tells every admin that a professor account is waiting for approval. Used by
+// both password signup and the first Microsoft sign-in of a staff account.
+async function notifyAdminsOfPendingProfessor({ name, email }) {
+  const admins = await all("SELECT id FROM users WHERE role = 'admin'").catch(() => []);
+  await Promise.all(admins.map(admin => createNotification({
+    userId: admin.id,
+    type: 'professor_pending',
+    title: 'Professor Pending Approval',
+    message: `${name} (${email}) signed up as a professor and is awaiting approval.`,
+    linkUrl: '/admin',
+  })));
+}
+
+module.exports = { createNotification, notifyAdminsOfPendingProfessor };

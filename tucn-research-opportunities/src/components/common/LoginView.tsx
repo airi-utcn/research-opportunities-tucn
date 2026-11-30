@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import Logo from './Logo';
+import { apiFetch } from '../../api';
 import { BookOpen, Users, FlaskConical, GraduationCap, ArrowRight } from 'lucide-react';
 
 interface SignupData {
@@ -14,6 +15,41 @@ interface SignupData {
 interface Props {
   handleLoginEmail: (email: string, password: string, role: 'student' | 'professor' | 'admin') => Promise<UserLike>;
   handleSignup: (data: SignupData) => void;
+  /** Where to land after Microsoft sign-in. '/login' lets the app pick the user's home view. */
+  microsoftReturnTo?: string;
+}
+
+const MICROSOFT_ERRORS: Record<string, string> = {
+  domain: 'Use your UTCN Microsoft account (an @utcluj.ro address).',
+  pending: 'Your professor account is waiting for admin approval. You can sign in once it is approved.',
+  access_denied: 'Microsoft sign-in was cancelled.',
+  state: 'Your sign-in attempt expired. Please try again.',
+  conflict: 'This email is linked to a different Microsoft account. Please contact an administrator.',
+  config: 'Microsoft sign-in is not available right now. Please try again later.',
+};
+
+// Reads ?authError= once (set by the backend after a failed Microsoft sign-in)
+// and removes it from the address bar so a refresh does not show it again.
+function consumeAuthError(): string | null {
+  if (typeof window === 'undefined' || !window.location) return null;
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('authError');
+  if (!code) return null;
+  params.delete('authError');
+  const query = params.toString();
+  window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+  return MICROSOFT_ERRORS[code] || 'Microsoft sign-in failed. Please try again.';
+}
+
+function MicrosoftLogo() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 21 21" aria-hidden="true">
+      <rect x="1" y="1" width="9" height="9" fill="#f25022" />
+      <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+      <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
+      <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+    </svg>
+  );
 }
 
 interface UserLike {
@@ -33,11 +69,26 @@ function readInitialMode(): 'signin' | 'signup' {
   return new URLSearchParams(window.location.search).get('signup') ? 'signup' : 'signin';
 }
 
-export default function LoginView({ handleLoginEmail, handleSignup }: Props) {
+export default function LoginView({ handleLoginEmail, handleSignup, microsoftReturnTo = '/login' }: Props) {
   const initialRole = readInitialRole();
   const [selectedRole, setSelectedRole] = useState<null | 'student' | 'professor' | 'admin'>(initialRole);
   const [mode, setMode] = useState<'signin' | 'signup'>(initialRole ? readInitialMode() : 'signin');
   const [lastError, setLastError] = useState<null | { message: string; status?: number | null; body?: any }>(null);
+  const [microsoft, setMicrosoft] = useState<null | { label: string }>(null);
+  const [microsoftError] = useState<string | null>(consumeAuthError);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch('/api/auth/providers')
+      .then(res => (res.ok ? res.json() : null))
+      .then(json => {
+        if (!cancelled && json?.microsoft?.enabled) setMicrosoft({ label: json.microsoft.label });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const microsoftHref = `/api/auth/microsoft/login?returnTo=${encodeURIComponent(microsoftReturnTo)}`;
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row font-sans">
@@ -113,6 +164,31 @@ export default function LoginView({ handleLoginEmail, handleSignup }: Props) {
             </div>
             <span className="font-bold text-gray-900">Research Opportunities</span>
           </div>
+
+          {microsoftError && (
+            <div role="alert" className="mb-4 p-3 bg-red-50 border border-red-200 text-sm text-red-700 rounded-lg">
+              {microsoftError}
+            </div>
+          )}
+
+          {/* Institutional sign-in, shown only when the backend has it configured */}
+          {microsoft && selectedRole !== 'admin' && (
+            <div className="mb-6">
+              <a
+                href={microsoftHref}
+                className="w-full flex items-center justify-center gap-3 py-3.5 px-5 bg-white border border-gray-300 rounded-xl font-semibold text-sm text-gray-800 shadow-sm hover:bg-gray-50 transition-colors"
+              >
+                <MicrosoftLogo />
+                {microsoft.label}
+              </a>
+              <p className="text-xs text-gray-500 text-center mt-2">For students and staff with an @utcluj.ro account.</p>
+              <div className="flex items-center gap-3 mt-6 text-xs text-gray-400">
+                <div className="h-px flex-1 bg-gray-200" />
+                or use email and password
+                <div className="h-px flex-1 bg-gray-200" />
+              </div>
+            </div>
+          )}
 
           {/* If no role selected: show the two large Continue buttons */}
           {!selectedRole ? (

@@ -752,7 +752,12 @@ export default function App() {
   }
 
   if (view === 'login') {
-    return <LoginView handleLoginEmail={handleLoginEmail} handleSignup={handleSignup} />;
+    // Microsoft sign-in is a full-page redirect, so in-memory "pending" actions
+    // are lost; send the user back to the opportunity they were looking at.
+    // '/login' lets the session restore pick the user's home view.
+    const pendingOpportunityId = pendingApplyOpportunityId || pendingQuestionOpportunityId || pendingSaveOpportunityId;
+    const microsoftReturnTo = pendingOpportunityId ? `/opportunities/${encodeURIComponent(pendingOpportunityId)}` : '/login';
+    return <LoginView handleLoginEmail={handleLoginEmail} handleSignup={handleSignup} microsoftReturnTo={microsoftReturnTo} />;
   }
 
   return (

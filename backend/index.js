@@ -5,6 +5,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const { initDb } = require('./db');
 const authRoutes = require('./routes/auth');
+const microsoftAuthRoutes = require('./routes/microsoftAuth');
 const adminRoutes = require('./routes/admin');
 const opportunityRoutes = require('./routes/opportunities');
 const applicationRoutes = require('./routes/applications');
@@ -105,6 +106,7 @@ app.use(requireCsrf);
 
 const router = express.Router();
 router.use(authRoutes);
+router.use(microsoftAuthRoutes);
 router.use(adminRoutes);
 router.use(opportunityRoutes);
 router.use(applicationRoutes);

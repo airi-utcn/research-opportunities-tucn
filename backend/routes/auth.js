@@ -1,10 +1,10 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
-const { run, get, all } = require('../db');
+const { run, get } = require('../db');
 const { asyncHandler, httpError } = require('../utils/errors');
 const { cleanUser, validateSignup, validateLogin, asString } = require('../utils/validation');
-const { createNotification } = require('../utils/notify');
+const { notifyAdminsOfPendingProfessor } = require('../utils/notify');
 const { COOKIE_NAME, cookieOptions, clearCookieOptions, signToken, requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -41,15 +41,7 @@ router.post('/signup', authLimiter, asyncHandler(async (req, res) => {
       return res.status(201).json({ user });
     }
 
-    // Notify all admins that a professor account is awaiting approval.
-    const admins = await all("SELECT id FROM users WHERE role = 'admin'").catch(() => []);
-    await Promise.all(admins.map(admin => createNotification({
-      userId: admin.id,
-      type: 'professor_pending',
-      title: 'Professor Pending Approval',
-      message: `${name} (${email}) signed up as a professor and is awaiting approval.`,
-      linkUrl: '/admin',
-    })));
+    await notifyAdminsOfPendingProfessor({ name, email });
 
     return res.status(201).json({ user, pendingApproval: true });
   } catch (err) {
@@ -65,7 +57,8 @@ router.post('/login', authLimiter, asyncHandler(async (req, res) => {
   const email = asString(req.body.email).toLowerCase();
   const expectedRole = asString(req.body.role);
   const row = await get('SELECT id,name,email,role,department,password,approved FROM users WHERE lower(email) = ?', [email]);
-  if (!row || !bcrypt.compareSync(req.body.password, row.password)) {
+  // Accounts created through Microsoft sign-in have no password.
+  if (!row || !row.password || !bcrypt.compareSync(req.body.password, row.password)) {
     throw httpError(401, 'Invalid credentials');
   }
   if (expectedRole && row.role !== expectedRole) {

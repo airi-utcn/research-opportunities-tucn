@@ -188,6 +188,24 @@ CSRF behavior:
 - The frontend `apiFetch` helper fetches and sends the token automatically.
 - Login, signup, and logout use the same CSRF flow as other state-changing requests.
 
+### Microsoft sign-in (UTCN accounts)
+
+Students and staff can sign in with their `@utcluj.ro` Microsoft account. The OIDC code is ported from the AIRi@UTCN website ([airi-utcn/ai-institute-site](https://github.com/airi-utcn/ai-institute-site), `web/src/lib/auth/`) and reuses the same Entra ID app registration.
+
+Flow (`backend/routes/microsoftAuth.js`, `backend/services/oidc.js`):
+
+1. `GET /api/auth/microsoft/login?returnTo=/path` stores `state`, `nonce`, and the PKCE verifier in a 10-minute encrypted `HttpOnly` cookie (`tucn_ms_oidc`) and redirects to Microsoft.
+2. `GET /api/auth/microsoft/callback` checks `state`, exchanges the code, and verifies the ID token signature (tenant JWKS, RS256), issuer (which pins the UTCN tenant), audience, and nonce.
+3. The email must be `utcluj.ro` or a subdomain (`AUTH_ALLOWED_EMAIL_DOMAINS`). Look-alike domains such as `utcluj.ro.evil.com` are rejected.
+4. The user is found by Microsoft object ID, else linked by email to an existing account (its role is kept), else created:
+   - emails in `AUTH_STUDENT_EMAIL_DOMAINS` (default `student.utcluj.ro`) become approved students;
+   - other UTCN emails become professors awaiting admin approval, and admins are notified.
+5. The normal `tucn_auth` session cookie is set and the browser returns to `returnTo` (relative paths only). Unapproved professors get no session and see a "waiting for approval" message.
+
+Errors come back as `/login?authError=<code>` (`domain`, `pending`, `state`, `access_denied`, `conflict`, `config`, `auth`). `GET /api/auth/providers` tells the login page whether to show the button; it is hidden when the three IDs are not configured. Accounts created through Microsoft have no password, so password login for them returns `401`.
+
+Entra ID setup (on the existing airi.utcluj.ro app registration): add the Web redirect URIs `https://ro.utcluj.ro/api/auth/microsoft/callback` (plus `http://localhost:3000/...` or `http://localhost:8080/...` for local testing), and create a separate client secret for this app. Then set `AUTH_MICROSOFT_TENANT_ID` (the GUID), `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, and `AUTH_URL`.
+
 Credentialed CORS uses an allowlist from `CORS_ORIGIN`. Multiple origins are comma-separated. Requests proxied through the frontend Nginx `/api` path are also allowed when `Origin` matches the forwarded public host. Unknown cross-site origins are rejected; requests with no `Origin` header are allowed for server-to-server checks.
 
 ## Backend Middleware
@@ -245,6 +263,9 @@ Shared chrome: `Header` (role-aware navigation + notifications), `Footer` (Quick
 | `POST` | `/api/login` | Public, CSRF required |
 | `POST` | `/api/logout` | CSRF required |
 | `GET` | `/api/me` | Authenticated |
+| `GET` | `/api/auth/providers` | Public; whether Microsoft sign-in is configured |
+| `GET` | `/api/auth/microsoft/login` | Public; redirects to Microsoft |
+| `GET` | `/api/auth/microsoft/callback` | Public; validated by `state`, PKCE, and ID token checks |
 | `GET` | `/api/opportunities` | Public |
 | `GET` | `/api/opportunities/:id` | Public safe opportunity detail |
 | `POST` | `/api/opportunities` | Approved professor only, CSRF required |
@@ -474,6 +495,7 @@ MinIO runs as the `minio` service with its console at [http://localhost:9001](ht
 cd backend
 npm install
 npm run smoke
+npm test        # Microsoft sign-in against a local fake OIDC provider
 
 cd ../tucn-research-opportunities
 npm run lint

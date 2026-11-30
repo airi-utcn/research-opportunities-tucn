@@ -166,6 +166,30 @@ function initDb() {
       ['professor_feedback', 'TEXT'],
       ['updated_at', 'TEXT'],
     ]);
+    ensureUserAuthColumns();
+  });
+}
+
+// Microsoft sign-in: remember which external identity a user is linked to.
+// Additive and idempotent; password-only users keep NULL in both columns.
+function ensureUserAuthColumns() {
+  db.all('PRAGMA table_info(users)', [], (err, rows) => {
+    if (err) {
+      console.error('Failed to inspect users table', err);
+      return;
+    }
+    const existing = new Set(rows.map(row => row.name));
+    db.serialize(() => {
+      if (!existing.has('auth_provider')) db.run('ALTER TABLE users ADD COLUMN auth_provider TEXT');
+      if (!existing.has('external_id')) db.run('ALTER TABLE users ADD COLUMN external_id TEXT');
+      db.run(
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external_identity
+           ON users(auth_provider, external_id) WHERE external_id IS NOT NULL`,
+        indexErr => {
+          if (indexErr) console.error('Failed to create users external identity index', indexErr);
+        }
+      );
+    });
   });
 }
 
