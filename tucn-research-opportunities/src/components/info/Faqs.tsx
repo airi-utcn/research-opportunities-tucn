@@ -24,7 +24,7 @@ const faqs = [
   },
   {
     q: 'Who can publish opportunities?',
-    a: 'Professors signed in with an @cs.utcluj.ro Microsoft account can publish opportunities.',
+    a: 'Professors signed in with an @cs.utcluj.ro or @campus.utcluj.ro Microsoft account can publish opportunities.',
   },
   {
     q: 'Are my documents public?',
@@ -32,7 +32,7 @@ const faqs = [
   },
   {
     q: 'How do professors get access?',
-    a: '@cs.utcluj.ro accounts get access automatically. Other UTCN staff accounts are reviewed and approved by an admin.',
+    a: '@cs.utcluj.ro and @campus.utcluj.ro accounts get access automatically. Other UTCN accounts are reviewed and approved by an admin.',
   },
 ];
 

@@ -8,7 +8,7 @@ const USER_COLUMNS = 'id,name,email,role,department,approved,auth_provider,exter
 /**
  * The role an email domain grants on its own:
  * - AUTH_STUDENT_EMAIL_DOMAINS (default student.utcluj.ro) -> student
- * - AUTH_PROFESSOR_EMAIL_DOMAINS (default cs.utcluj.ro)    -> professor
+ * - AUTH_PROFESSOR_EMAIL_DOMAINS (default cs.utcluj.ro,campus.utcluj.ro) -> professor
  * - any other allowed UTCN domain -> null: an admin must approve it manually.
  */
 function roleForEmail(email, config) {

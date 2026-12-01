@@ -188,7 +188,7 @@ before(async () => {
       AUTH_REDIRECT_URI: REDIRECT_URI,
       AUTH_ALLOWED_EMAIL_DOMAINS: 'utcluj.ro',
       AUTH_STUDENT_EMAIL_DOMAINS: 'student.utcluj.ro',
-      AUTH_PROFESSOR_EMAIL_DOMAINS: 'cs.utcluj.ro',
+      AUTH_PROFESSOR_EMAIL_DOMAINS: 'cs.utcluj.ro,campus.utcluj.ro',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -245,6 +245,13 @@ test('a cs.utcluj.ro account is an approved professor straight away', async () =
   assert.equal(user.approved, true);
 });
 
+test('a campus.utcluj.ro account is also an approved professor', async () => {
+  const { jar } = await signIn(claimsFor('elena.marin@campus.utcluj.ro', 'oid-prof-campus', 'Elena Marin'));
+  const user = await me(jar);
+  assert.equal(user.role, 'professor');
+  assert.equal(user.approved, true);
+});
+
 test('a subdomain of cs.utcluj.ro is not treated as a professor domain', async () => {
   const { location } = await signIn(claimsFor('x@lab.cs.utcluj.ro', 'oid-lab'));
   assert.equal(location, `${API}/login?authError=pending`);
@@ -252,33 +259,33 @@ test('a subdomain of cs.utcluj.ro is not treated as a professor domain', async (
 
 test('another UTCN account needs manual approval: no session, admins notified, then allowed', async () => {
   const admin = await sql('run', "INSERT INTO users (name,email,role,approved) VALUES ('Admin','admin-sso@utcluj.ro','admin',1)");
-  const { jar, location } = await signIn(claimsFor('secretariat@campus.utcluj.ro', 'oid-staff-1', 'Secretariat'));
+  const { jar, location } = await signIn(claimsFor('secretariat@utcluj.ro', 'oid-staff-1', 'Secretariat'));
   assert.equal(location, `${API}/login?authError=pending`);
   assert.equal(await me(jar), null);
 
-  const [row] = await sql('all', "SELECT role, approved, password FROM users WHERE email = 'secretariat@campus.utcluj.ro'");
+  const [row] = await sql('all', "SELECT role, approved, password FROM users WHERE email = 'secretariat@utcluj.ro'");
   assert.deepEqual({ ...row }, { role: 'professor', approved: 0, password: null });
   const notes = await sql('all', 'SELECT type FROM notifications WHERE user_id = ?', [String(admin.lastID)]);
   assert.ok(notes.some(n => n.type === 'professor_pending'));
 
   // After an admin approves the account, the approval survives later sign-ins.
-  await sql('run', "UPDATE users SET approved = 1 WHERE email = 'secretariat@campus.utcluj.ro'");
+  await sql('run', "UPDATE users SET approved = 1 WHERE email = 'secretariat@utcluj.ro'");
   for (let i = 0; i < 2; i += 1) {
-    const approved = await signIn(claimsFor('secretariat@campus.utcluj.ro', 'oid-staff-1'));
+    const approved = await signIn(claimsFor('secretariat@utcluj.ro', 'oid-staff-1'));
     assert.equal((await me(approved.jar)).role, 'professor');
   }
 });
 
 test('an existing password account is linked by email, and password login is now admin-only', async () => {
   const hash = bcrypt.hashSync('correct horse battery', 4);
-  await sql('run', "INSERT INTO users (name,email,role,password,approved) VALUES ('Maria','maria@campus.utcluj.ro','professor',?,1)", [hash]);
-  const { jar } = await signIn(claimsFor('maria@campus.utcluj.ro', 'oid-maria'));
+  await sql('run', "INSERT INTO users (name,email,role,password,approved) VALUES ('Maria','maria@utcluj.ro','professor',?,1)", [hash]);
+  const { jar } = await signIn(claimsFor('maria@utcluj.ro', 'oid-maria'));
   assert.equal((await me(jar)).role, 'professor', 'an admin-approved account outside the role domains keeps its role');
 
-  const [row] = await sql('all', "SELECT auth_provider, external_id FROM users WHERE email = 'maria@campus.utcluj.ro'");
+  const [row] = await sql('all', "SELECT auth_provider, external_id FROM users WHERE email = 'maria@utcluj.ro'");
   assert.deepEqual({ ...row }, { auth_provider: 'microsoft', external_id: 'oid-maria' });
 
-  const login = await passwordLogin('maria@campus.utcluj.ro', 'correct horse battery');
+  const login = await passwordLogin('maria@utcluj.ro', 'correct horse battery');
   assert.equal(login.status, 403);
   assert.match((await login.json()).error, /Microsoft/);
 });
@@ -318,7 +325,7 @@ test('public signup no longer exists', async () => {
 });
 
 test('a different Microsoft identity cannot take over a linked email', async () => {
-  const { jar, location } = await signIn(claimsFor('maria@campus.utcluj.ro', 'oid-someone-else'));
+  const { jar, location } = await signIn(claimsFor('maria@utcluj.ro', 'oid-someone-else'));
   assert.equal(location, `${API}/login?authError=conflict`);
   assert.equal(await me(jar), null);
 });

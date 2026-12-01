@@ -39,7 +39,7 @@ test('the tenant ID produces the tenant-specific issuer and production redirect 
     assert.equal(config.redirectUri, 'https://ro.utcluj.ro/api/auth/microsoft/callback');
     assert.deepEqual(config.allowedEmailDomains, ['utcluj.ro']);
     assert.deepEqual(config.studentEmailDomains, ['student.utcluj.ro']);
-    assert.deepEqual(config.professorEmailDomains, ['cs.utcluj.ro']);
+    assert.deepEqual(config.professorEmailDomains, ['cs.utcluj.ro', 'campus.utcluj.ro']);
   });
 });
 

@@ -207,7 +207,7 @@ export default function LoginView({ handleLoginEmail, microsoftReturnTo = '/logi
 
               <ul className="mt-6 space-y-2 text-xs text-gray-500 leading-relaxed">
                 <li><span className="font-semibold text-gray-700">@student.utcluj.ro</span> accounts can apply to opportunities.</li>
-                <li><span className="font-semibold text-gray-700">@cs.utcluj.ro</span> accounts can publish opportunities.</li>
+                <li><span className="font-semibold text-gray-700">@cs.utcluj.ro</span> and <span className="font-semibold text-gray-700">@campus.utcluj.ro</span> accounts can publish opportunities.</li>
                 <li>Other UTCN accounts are reviewed by an administrator first.</li>
               </ul>
             </div>

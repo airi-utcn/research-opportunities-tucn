@@ -84,7 +84,7 @@ function getMicrosoftAuthConfig() {
   // Role domains match exactly (no subdomains): the email domain alone decides
   // who is a student and who is a professor.
   const studentEmailDomains = parseList(process.env.AUTH_STUDENT_EMAIL_DOMAINS || 'student.utcluj.ro');
-  const professorEmailDomains = parseList(process.env.AUTH_PROFESSOR_EMAIL_DOMAINS || 'cs.utcluj.ro');
+  const professorEmailDomains = parseList(process.env.AUTH_PROFESSOR_EMAIL_DOMAINS || 'cs.utcluj.ro,campus.utcluj.ro');
 
   return {
     issuer,

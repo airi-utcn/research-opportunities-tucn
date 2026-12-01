@@ -199,7 +199,7 @@ Flow (`backend/routes/microsoftAuth.js`, `backend/services/oidc.js`):
 3. The email must be `utcluj.ro` or a subdomain (`AUTH_ALLOWED_EMAIL_DOMAINS`). Look-alike domains such as `utcluj.ro.evil.com` are rejected.
 4. The user is found by Microsoft object ID, else linked by email to an existing account, else created. The role comes from the **exact** email domain and is re-applied at every sign-in:
    - `AUTH_STUDENT_EMAIL_DOMAINS` (default `student.utcluj.ro`): approved student, can apply but not publish (this includes PhD students);
-   - `AUTH_PROFESSOR_EMAIL_DOMAINS` (default `cs.utcluj.ro`): approved professor, can publish immediately;
+   - `AUTH_PROFESSOR_EMAIL_DOMAINS` (default `cs.utcluj.ro,campus.utcluj.ro`): approved professor, can publish immediately;
    - any other UTCN email: professor awaiting manual admin approval (admins are notified). Once approved, the approval is kept on later sign-ins.
 
    Admins are never changed. Subdomains such as `lab.cs.utcluj.ro` do not count as professor domains.
