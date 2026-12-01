@@ -150,6 +150,23 @@ In-app notifications are created (best-effort, never blocking the underlying act
 
 Each notification carries a `type` and a `link_url` so clicking it deep-links to the relevant page (opportunity detail, My Opportunities, professor questions, admin dashboard). The header bell shows an unread count and a dropdown; a dedicated `/notifications` page lists everything with read/unread states, mark-as-read, mark-all-read, and delete. Notifications are strictly scoped to the owner — users can only read or modify their own (`GET/PATCH/DELETE /api/notifications...`).
 
+## Email Notifications
+
+Important steps are emailed in addition to the in-app notification (`backend/services/notificationEmails.js`):
+
+| Event | Student | Professor |
+|---|---|---|
+| Application shortlisted ("moving forward"), accepted, rejected | ✓ | |
+| Interview invitation | ✓ (link to choose a slot) | |
+| Interview booked or rescheduled (by the student or by the professor moving the slot) | ✓ + calendar invite | ✓ + calendar invite |
+| Interview cancelled | ✓ + calendar cancellation | ✓ + calendar cancellation |
+| Interview completed | ✓ | |
+| Reminder `INTERVIEW_REMINDER_HOURS` (default 24) before the interview | ✓ | ✓ |
+
+Calendar invites are `.ics` attachments (`METHOD:REQUEST` / `CANCEL`) with the platform's sending address as organizer and both people as attendees. Each update carries a higher `SEQUENCE` for the same `UID`, so Outlook, Google Calendar, and Apple Calendar update or remove the event instead of duplicating it. Reminders run on a timer inside the API process, are sent at most once per booking, and are skipped for bookings made less than the reminder window in advance.
+
+Email is best-effort: sending happens after the response, and a failed or slow SMTP server never blocks or fails the action. All user-provided text is HTML-escaped. Without `SMTP_HOST`, emails are only logged. SMTP settings use the same names as the AIRi website (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_DEFAULT_FROM`); links in emails point to `PUBLIC_APP_URL`.
+
 ## PDF Upload Storage
 
 New CV/transcript uploads use `multipart/form-data`. PDFs are validated on the backend and stored in object storage; SQLite stores only metadata and opaque storage keys.
@@ -497,7 +514,7 @@ MinIO runs as the `minio` service with its console at [http://localhost:9001](ht
 cd backend
 npm install
 npm run smoke
-npm test        # Microsoft sign-in against a local fake OIDC provider
+npm test        # Microsoft sign-in and emails, against local fake OIDC and SMTP servers
 
 cd ../tucn-research-opportunities
 npm run lint

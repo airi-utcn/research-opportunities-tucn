@@ -8,6 +8,8 @@ const { requireAuth, requireRole, requireApprovedProfessor } = require('../middl
 const { validateApplication, validateStatusUpdate, asString } = require('../utils/validation');
 const { putObject, getObjectStream, deleteObject } = require('../services/storage');
 const { createNotification } = require('../utils/notify');
+const { queueEmail } = require('../services/email');
+const { emailApplicationStatus } = require('../services/notificationEmails');
 
 const router = express.Router();
 const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_MB || 5) * 1024 * 1024;
@@ -423,7 +425,7 @@ router.patch('/applications/:id', requireAuth, requireApprovedProfessor, asyncHa
   if (validationError) throw httpError(400, validationError);
 
   const application = await get(
-    `SELECT a.id, a.student_id, o.author_id, o.title
+    `SELECT a.id, a.student_id, a.status, o.author_id, o.title
      FROM applications a
      INNER JOIN opportunities o ON o.id = a.opportunity_id
      WHERE a.id = ?`,
@@ -452,6 +454,13 @@ router.patch('/applications/:id', requireAuth, requireApprovedProfessor, asyncHa
     message: `Your application for "${application.title}" was ${newStatus}.`,
     linkUrl: '/applications',
   });
+  if (newStatus !== application.status) {
+    queueEmail(() => emailApplicationStatus({
+      studentId: application.student_id,
+      opportunityTitle: application.title,
+      status: newStatus,
+    }));
+  }
 
   res.json({ ok: true });
 }));

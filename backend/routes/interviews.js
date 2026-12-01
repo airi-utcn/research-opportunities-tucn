@@ -4,6 +4,14 @@ const { asyncHandler, httpError } = require('../utils/errors');
 const { requireAuth, requireApprovedProfessor, requireRole } = require('../middleware/auth');
 const { asString } = require('../utils/validation');
 const { createNotification } = require('../utils/notify');
+const { queueEmail } = require('../services/email');
+const { buildInterviewIcs } = require('../services/ics');
+const {
+  emailInterviewInvited,
+  emailInterviewScheduled,
+  emailInterviewCancelled,
+  emailInterviewCompleted,
+} = require('../services/notificationEmails');
 
 const router = express.Router();
 
@@ -137,6 +145,30 @@ router.patch('/professor/interview-slots/:slotId', requireAuth, requireApprovedP
     [asString(merged.startTime), asString(merged.endTime), Number(merged.capacity) || 1, asString(merged.location) || null, asString(merged.meetingLink) || null, new Date().toISOString(), req.params.slotId]
   );
   const row = await get('SELECT * FROM interview_slots WHERE id = ?', [req.params.slotId]);
+
+  // Students already booked on this slot must hear about a new time or place.
+  const sameTime = new Date(slot.start_time).getTime() === new Date(row.start_time).getTime()
+    && new Date(slot.end_time).getTime() === new Date(row.end_time).getTime();
+  const samePlace = (slot.location || null) === (row.location || null) && (slot.meeting_link || null) === (row.meeting_link || null);
+  if (!sameTime || !samePlace) {
+    const booked = await all(
+      `SELECT iv.id, iv.student_id, o.title AS opportunity_title FROM interviews iv
+       JOIN opportunities o ON CAST(o.id AS TEXT) = CAST(iv.opportunity_id AS TEXT)
+       WHERE CAST(iv.slot_id AS TEXT) = CAST(? AS TEXT) AND iv.status = 'scheduled'`,
+      [String(slot.id)]
+    );
+    for (const interview of booked) {
+      if (!sameTime) await run('UPDATE interviews SET reminder_sent_at = NULL WHERE id = ?', [interview.id]);
+      await createNotification({
+        userId: interview.student_id,
+        type: 'interview_updated',
+        title: 'Interview Updated',
+        message: `The time or place of your interview for "${interview.opportunity_title}" has changed.`,
+        linkUrl: '/applications',
+      });
+      queueEmail(() => emailInterviewScheduled(interview.id, { rescheduled: true }));
+    }
+  }
   res.json({ slot: mapSlot(row, await scheduledCount(row.id)) });
 }));
 
@@ -190,6 +222,7 @@ router.post('/professor/applications/:applicationId/interview-invite', requireAu
     message: `You were invited to schedule an interview for "${application.title}".`,
     linkUrl: '/applications',
   });
+  queueEmail(() => emailInterviewInvited(interviewId));
 
   const row = await get('SELECT * FROM interviews WHERE id = ?', [interviewId]);
   res.status(201).json({ interview: mapInterview({ ...row, opportunity_title: application.title }) });
@@ -236,6 +269,11 @@ router.patch('/professor/interviews/:interviewId', requireAuth, requireApprovedP
       message: `Your interview for "${interview.opportunity_title}" was cancelled.`,
       linkUrl: '/applications',
     });
+  }
+  // Email only on a real change, so re-saving feedback never re-sends mail.
+  if (req.body.status !== undefined && status !== interview.status) {
+    if (status === 'cancelled') queueEmail(() => emailInterviewCancelled(interview.id));
+    if (status === 'completed') queueEmail(() => emailInterviewCompleted(interview.id));
   }
 
   const row = await get(
@@ -302,11 +340,17 @@ router.post('/student/interviews/:interviewId/schedule', requireAuth, requireRol
   const booked = await scheduledCount(slot.id, interview.id);
   if (booked >= capacity) throw httpError(409, 'That slot is fully booked');
 
+  const alreadyOnThisSlot = interview.status === 'scheduled' && String(interview.slot_id) === String(slot.id);
+  const rescheduled = interview.status === 'scheduled' && !alreadyOnThisSlot;
+
   const now = new Date().toISOString();
   await run(
-    "UPDATE interviews SET slot_id = ?, status = 'scheduled', scheduled_at = ?, cancelled_at = NULL, updated_at = ? WHERE id = ?",
+    "UPDATE interviews SET slot_id = ?, status = 'scheduled', scheduled_at = ?, cancelled_at = NULL, reminder_sent_at = NULL, updated_at = ? WHERE id = ?",
     [slotId, now, now, req.params.interviewId]
   );
+  if (!alreadyOnThisSlot) {
+    queueEmail(() => emailInterviewScheduled(interview.id, { rescheduled }));
+  }
 
   await createNotification({
     userId: interview.professor_id,
@@ -335,13 +379,6 @@ router.post('/student/interviews/:interviewId/schedule', requireAuth, requireRol
 }));
 
 // ── Calendar (.ics) for the involved student / professor / admin ─────────
-function icsDate(value) {
-  return new Date(value).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-}
-function icsEscape(value) {
-  return String(value || '').replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
-}
-
 router.get('/interviews/:interviewId/calendar.ics', requireAuth, asyncHandler(async (req, res) => {
   const row = await get(
     `SELECT iv.*, o.title AS opportunity_title, s.start_time, s.end_time, s.location AS slot_location, s.meeting_link AS slot_meeting_link
@@ -358,26 +395,20 @@ router.get('/interviews/:interviewId/calendar.ics', requireAuth, asyncHandler(as
   if (!isInvolved) throw httpError(403, 'Forbidden');
   if (row.status !== 'scheduled' || !row.start_time) throw httpError(400, 'Interview is not scheduled');
 
-  const where = row.slot_meeting_link || row.slot_location || '';
-  const lines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//AIRi@UTCN//Research Opportunities//EN',
-    'BEGIN:VEVENT',
-    `UID:interview-${row.id}@airi.utcluj.ro`,
-    `DTSTAMP:${icsDate(new Date().toISOString())}`,
-    `DTSTART:${icsDate(row.start_time)}`,
-    `DTEND:${icsDate(row.end_time || row.start_time)}`,
-    `SUMMARY:${icsEscape(`Interview — ${row.opportunity_title}`)}`,
-    where ? `LOCATION:${icsEscape(where)}` : '',
-    row.slot_meeting_link ? `DESCRIPTION:${icsEscape(`Meeting link: ${row.slot_meeting_link}`)}` : '',
-    'END:VEVENT',
-    'END:VCALENDAR',
-  ].filter(Boolean);
+  const ics = buildInterviewIcs({
+    interviewId: row.id,
+    sequence: Number(row.ics_sequence || 0),
+    method: 'PUBLISH',
+    start: row.start_time,
+    end: row.end_time,
+    summary: `Interview: ${row.opportunity_title}`,
+    location: row.slot_meeting_link || row.slot_location || '',
+    description: row.slot_meeting_link ? `Meeting link: ${row.slot_meeting_link}` : '',
+  });
 
   res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="interview.ics"');
-  res.send(lines.join('\r\n'));
+  res.send(ics);
 }));
 
 module.exports = router;
