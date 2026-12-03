@@ -8,11 +8,11 @@ interface Props {
 const faqs = [
   {
     q: 'Do I need an account to browse opportunities?',
-    a: 'No, browsing is public. You need an account only to apply or save opportunities.',
+    a: 'No, browsing is public. To apply or save opportunities, sign in with your UTCN Microsoft account (@student.utcluj.ro).',
   },
   {
     q: 'Who can apply?',
-    a: 'Students with an account can apply to available opportunities.',
+    a: 'Students signed in with their @student.utcluj.ro Microsoft account can apply to available opportunities.',
   },
   {
     q: 'Can I save opportunities for later?',
@@ -24,15 +24,15 @@ const faqs = [
   },
   {
     q: 'Who can publish opportunities?',
-    a: 'Approved professors/research coordinators can publish opportunities.',
+    a: 'Professors signed in with an @cs.utcluj.ro or @campus.utcluj.ro Microsoft account can publish opportunities.',
   },
   {
     q: 'Are my documents public?',
     a: 'No, documents are protected and visible only to authorized users, such as the professor reviewing your application.',
   },
   {
-    q: 'How do professors get approved?',
-    a: 'Professor accounts are reviewed and approved by an admin.',
+    q: 'How do professors get access?',
+    a: '@cs.utcluj.ro and @campus.utcluj.ro accounts get access automatically. Other UTCN accounts are reviewed and approved by an admin.',
   },
 ];
 

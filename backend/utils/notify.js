@@ -1,4 +1,4 @@
-const { run } = require('../db');
+const { run, all } = require('../db');
 
 // Best-effort notification creation. A failure here must never block the
 // underlying action (applying, answering, approving, etc.), so errors are
@@ -11,4 +11,17 @@ async function createNotification({ userId, type, title, message, linkUrl }) {
   ).catch(err => console.error('Failed to create notification', err));
 }
 
-module.exports = { createNotification };
+// Tells every admin that a UTCN account outside the student/professor email
+// domains signed in for the first time and needs manual approval.
+async function notifyAdminsOfPendingProfessor({ name, email }) {
+  const admins = await all("SELECT id FROM users WHERE role = 'admin'").catch(() => []);
+  await Promise.all(admins.map(admin => createNotification({
+    userId: admin.id,
+    type: 'professor_pending',
+    title: 'Professor Pending Approval',
+    message: `${name} (${email}) signed in with a UTCN account and is awaiting approval to publish opportunities.`,
+    linkUrl: '/admin',
+  })));
+}
+
+module.exports = { createNotification, notifyAdminsOfPendingProfessor };

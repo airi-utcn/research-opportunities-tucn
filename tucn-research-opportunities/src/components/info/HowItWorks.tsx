@@ -14,7 +14,7 @@ const studentSteps = [
 ];
 
 const professorSteps = [
-  { icon: UserPlus, title: 'Create an approved professor account', text: 'Sign up as a professor — an admin reviews and approves your account before you can post.' },
+  { icon: UserPlus, title: 'Sign in with your UTCN account', text: 'Use your @cs.utcluj.ro or @campus.utcluj.ro Microsoft account to publish right away. Other UTCN accounts are approved by an admin first.' },
   { icon: Megaphone, title: 'Publish research opportunities', text: 'Describe your project, set requirements and define custom application questions.' },
   { icon: ShieldCheck, title: 'Review applications and documents securely', text: 'Read applicant answers and open their CV/transcript through protected, authorized access only.' },
   { icon: ThumbsUp, title: 'Accept or reject applicants', text: 'Make decisions and reply to students directly from your dashboard.' },

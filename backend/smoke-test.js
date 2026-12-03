@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 
 const PORT = Number(process.env.SMOKE_PORT || 4197);
 const BASE_URL = `http://localhost:${PORT}`;
@@ -172,6 +173,26 @@ async function rawJsonRequest(method, route, body, headers = {}) {
   return { response, json };
 }
 
+// Students and professors sign in only through Microsoft (covered end-to-end
+// by tests/microsoft-sso.test.js). Here we mint the same session cookie the
+// Microsoft callback sets, for an existing user.
+async function signInAs(jar, email) {
+  const [row] = await allSql('SELECT id, role FROM users WHERE email = ?', [email]);
+  if (!row) throw new Error(`No user ${email}`);
+  jar.cookies.set('tucn_auth', jwt.sign({ sub: String(row.id), role: row.role }, JWT_SECRET, { expiresIn: '1h' }));
+  jar.csrfToken = null;
+  return String(row.id);
+}
+
+async function createUser({ name, email, role, approved = 1, department = null, password = null }) {
+  const hash = password ? bcrypt.hashSync(password, 4) : null;
+  const { lastID } = await runSql(
+    'INSERT INTO users (name,email,role,department,password,approved) VALUES (?,?,?,?,?,?)',
+    [name, email, role, department, hash, approved]
+  );
+  return String(lastID);
+}
+
 function assert(condition, message, detail) {
   if (!condition) throw new Error(`${message}${detail ? `: ${detail}` : ''}`);
 }
@@ -273,13 +294,21 @@ async function main() {
     assert(csrfResponse.status === 200 && csrfProbe.csrfToken, 'CSRF token endpoint should issue token');
     assert(csrfResponse.headers.get('access-control-allow-origin') === allowedOrigin, 'CSRF endpoint should include CORS origin');
 
-    result = await request('POST', '/api/signup', student, {
+    result = await request('POST', '/api/signup', guest, {
       name: 'Smoke Student',
       email: 'student@example.com',
       password: 'studentpass123',
       role: 'student',
     });
-    assert(result.response.status === 201, 'student signup should succeed', `${result.response.status} ${JSON.stringify(result.json)}`);
+    assert(result.response.status === 404, 'public signup should no longer exist', String(result.response.status));
+    await createUser({ name: 'Smoke Student', email: 'student@example.com', role: 'student', password: 'studentpass123' });
+
+    result = await request('POST', '/api/login', student, {
+      email: 'student@example.com',
+      password: 'studentpass123',
+    });
+    assert(result.response.status === 403, 'student password login should be rejected (Microsoft only)', String(result.response.status));
+    await signInAs(student, 'student@example.com');
 
     result = await request('GET', '/api/me', student);
     assert(result.response.status === 200 && result.json.user.role === 'student', '/me should restore student');
@@ -329,31 +358,22 @@ async function main() {
     let profileFileResult = await download('/api/profile/documents/cv', student);
     assert(profileFileResult.response.status === 200 && profileFileResult.buffer.subarray(0, 4).toString() === '%PDF', 'student can download own profile CV');
 
-    await request('POST', '/api/signup', otherStudent, {
-      name: 'Other Student',
-      email: 'student2@example.com',
-      password: 'studentpass123',
-      role: 'student',
-    });
+    await createUser({ name: 'Other Student', email: 'student2@example.com', role: 'student' });
+    await signInAs(otherStudent, 'student2@example.com');
 
     profileFileResult = await download('/api/profile/documents/cv', otherStudent);
     assert(profileFileResult.response.status !== 200, 'other user cannot download student profile CV');
 
-    result = await request('POST', '/api/signup', pendingProfessor, {
-      name: 'Pending Professor',
-      email: 'pending@example.com',
-      password: 'profpass123',
-      role: 'professor',
-      department: 'CS',
+    await createUser({
+      name: 'Pending Professor', email: 'pending@example.com', role: 'professor', approved: 0, department: 'CS', password: 'profpass123',
     });
-    assert(result.response.status === 201 && result.json.pendingApproval, 'professor signup should be pending');
 
     result = await request('POST', '/api/login', pendingProfessor, {
       email: 'pending@example.com',
       password: 'profpass123',
       role: 'professor',
     });
-    assert(result.response.status === 403, 'pending professor login should be rejected');
+    assert(result.response.status === 403, 'professor password login should be rejected');
 
     result = await request('POST', '/api/login', admin, {
       email: 'admin@example.com',
@@ -374,12 +394,9 @@ async function main() {
     result = await request('POST', '/api/admin/approve', admin, { email: 'pending@example.com' });
     assert(result.response.status === 200, 'admin should approve pending professor');
 
-    result = await request('POST', '/api/login', professor, {
-      email: 'pending@example.com',
-      password: 'profpass123',
-      role: 'professor',
-    });
-    assert(result.response.status === 200, 'approved professor login should succeed');
+    await signInAs(professor, 'pending@example.com');
+    result = await request('GET', '/api/me', professor);
+    assert(result.response.status === 200 && result.json.user.approved === true, 'approved professor session should work');
 
     await runSql("UPDATE users SET role = 'student' WHERE email = 'pending@example.com'");
     result = await request('POST', '/api/opportunities', professor, {
@@ -607,20 +624,10 @@ async function main() {
     assert(result.json.applications.some(app => app.id === profileFileApplicationId && app.cvFile && !app.cvFile.dataUrl), 'profile CV application should return file metadata without base64 data');
     assert(result.json.applications.some(app => app.id === fileApplicationId && app.cvFile && !app.cvFile.dataUrl), 'new application should return file metadata without base64 data');
 
-    await request('POST', '/api/signup', otherProfessor, {
-      name: 'Other Professor',
-      email: 'other@example.com',
-      password: 'profpass123',
-      role: 'professor',
-      department: 'CS',
-    });
-    await request('POST', '/api/admin/approve', admin, { email: 'other@example.com' });
-    result = await request('POST', '/api/login', otherProfessor, {
-      email: 'other@example.com',
-      password: 'profpass123',
-      role: 'professor',
-    });
-    assert(result.response.status === 200, 'other professor login should succeed');
+    await createUser({ name: 'Other Professor', email: 'other@example.com', role: 'professor', approved: 0, department: 'CS' });
+    result = await request('POST', '/api/admin/approve', admin, { email: 'other@example.com' });
+    assert(result.response.status === 200, 'admin should approve other professor');
+    await signInAs(otherProfessor, 'other@example.com');
 
     let fileResult = await download(`/api/applications/${fileApplicationId}/files/cv`, student);
     assert(fileResult.response.status === 200 && fileResult.buffer.subarray(0, 4).toString() === '%PDF', 'student can download own file');
@@ -789,11 +796,9 @@ async function main() {
       'approved professor public profile shows details and opportunities'
     );
 
-    const stillPending = new CookieJar();
-    result = await request('POST', '/api/signup', stillPending, {
-      name: 'Still Pending', email: 'stillpending@example.com', password: 'profpass123', role: 'professor', department: 'CS',
+    const stillPendingId = await createUser({
+      name: 'Still Pending', email: 'stillpending@example.com', role: 'professor', approved: 0, department: 'CS',
     });
-    const stillPendingId = result.json.user.id;
     result = await request('GET', `/api/professors/${stillPendingId}`, guest);
     assert(result.response.status === 404, 'pending professor has no public profile');
     result = await request('GET', '/api/professors', guest);

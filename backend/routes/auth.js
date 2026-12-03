@@ -1,10 +1,9 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
-const { run, get, all } = require('../db');
+const { get } = require('../db');
 const { asyncHandler, httpError } = require('../utils/errors');
-const { cleanUser, validateSignup, validateLogin, asString } = require('../utils/validation');
-const { createNotification } = require('../utils/notify');
+const { cleanUser, validateLogin, asString } = require('../utils/validation');
 const { COOKIE_NAME, cookieOptions, clearCookieOptions, signToken, requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -17,62 +16,22 @@ const authLimiter = rateLimit({
   message: { error: 'Too many auth attempts, please try again later' },
 });
 
-router.post('/signup', authLimiter, asyncHandler(async (req, res) => {
-  const validationError = validateSignup(req.body);
-  if (validationError) throw httpError(400, validationError);
-
-  const name = asString(req.body.name);
-  const email = asString(req.body.email).toLowerCase();
-  const password = req.body.password;
-  const role = asString(req.body.role);
-  const department = asString(req.body.department) || null;
-  const hashed = bcrypt.hashSync(password, 12);
-  const approved = role === 'student' ? 1 : 0;
-
-  try {
-    const result = await run(
-      'INSERT INTO users (name,email,role,department,password,approved) VALUES (?,?,?,?,?,?)',
-      [name, email, role, department, hashed, approved]
-    );
-    const user = { id: String(result.lastID), name, email, role, department: department || undefined, approved: !!approved };
-
-    if (role === 'student') {
-      res.cookie(COOKIE_NAME, signToken(user), cookieOptions());
-      return res.status(201).json({ user });
-    }
-
-    // Notify all admins that a professor account is awaiting approval.
-    const admins = await all("SELECT id FROM users WHERE role = 'admin'").catch(() => []);
-    await Promise.all(admins.map(admin => createNotification({
-      userId: admin.id,
-      type: 'professor_pending',
-      title: 'Professor Pending Approval',
-      message: `${name} (${email}) signed up as a professor and is awaiting approval.`,
-      linkUrl: '/admin',
-    })));
-
-    return res.status(201).json({ user, pendingApproval: true });
-  } catch (err) {
-    if (err.code === 'SQLITE_CONSTRAINT') throw httpError(409, 'An account with this email already exists');
-    throw err;
-  }
-}));
-
+// Students and professors sign in only with their UTCN Microsoft account
+// (routes/microsoftAuth.js); there is no public signup. Password login is kept
+// solely as a break-glass entry for the admin account (seeded by seed-admin.js),
+// so the platform stays manageable if Microsoft sign-in is misconfigured.
 router.post('/login', authLimiter, asyncHandler(async (req, res) => {
   const validationError = validateLogin(req.body);
   if (validationError) throw httpError(400, validationError);
 
   const email = asString(req.body.email).toLowerCase();
-  const expectedRole = asString(req.body.role);
   const row = await get('SELECT id,name,email,role,department,password,approved FROM users WHERE lower(email) = ?', [email]);
-  if (!row || !bcrypt.compareSync(req.body.password, row.password)) {
+  // Accounts created through Microsoft sign-in have no password.
+  if (!row || !row.password || !bcrypt.compareSync(req.body.password, row.password)) {
     throw httpError(401, 'Invalid credentials');
   }
-  if (expectedRole && row.role !== expectedRole) {
-    throw httpError(403, 'Account does not match selected role');
-  }
-  if (row.role === 'professor' && !row.approved) {
-    throw httpError(403, 'Account awaiting approval');
+  if (row.role !== 'admin') {
+    throw httpError(403, 'Please sign in with your UTCN Microsoft account');
   }
 
   const user = cleanUser(row);

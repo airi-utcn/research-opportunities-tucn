@@ -1,6 +1,6 @@
 # AIRi@UTCN Research Opportunities
 
-React/Vite/TypeScript frontend plus an Express + SQLite backend for AIRi@UTCN research opportunities. Anyone can browse public opportunities and approved-professor profiles; authenticated students apply to professor-posted projects, ask questions before applying, and get personalized opportunity recommendations; professors manage their own opportunities, review and score applicants in a dedicated review workspace, answer questions, and maintain a public research profile; and admins approve professor accounts and manage platform data. Important events generate in-app notifications. The app ships with informational pages (How It Works, For Professors, FAQs) and a monochrome, editorial AIRi@UTCN interface.
+React/Vite/TypeScript frontend plus an Express + SQLite backend for AIRi@UTCN research opportunities. Anyone can browse public opportunities and approved-professor profiles; authenticated students apply to professor-posted projects, ask questions before applying, and get personalized opportunity recommendations; professors manage their own opportunities, review and score applicants in a dedicated review workspace, answer questions, and maintain a public research profile; and admins approve UTCN staff accounts outside the professor email domain and manage platform data. Everyone signs in with their UTCN Microsoft account. Important events generate in-app notifications. The app ships with informational pages (How It Works, For Professors, FAQs) and a monochrome, editorial AIRi@UTCN interface.
 
 This is a production-oriented application backed by a real API, server-side RBAC/CSRF, SQLite persistence, and S3-compatible object storage — not a mock or `localStorage` demo.
 
@@ -28,7 +28,7 @@ The opportunities dashboard is public:
 - Each opportunity has a public dedicated URL at `/opportunities/:id`.
 - Opportunity details are readable without signing in and can be opened directly or after browser refresh.
 - Opportunity cards and detail pages include a Share action. It uses the Web Share API when available, otherwise it copies the dedicated opportunity link.
-- Applying redirects unauthenticated users to sign in or sign up, then returns student users to the selected opportunity.
+- Applying redirects unauthenticated users to sign in with Microsoft, then returns them to the selected opportunity.
 - `POST /api/applications` remains student-only and uses the authenticated `req.user.id`; client-sent student identity is ignored.
 - Professor, admin, application-management, file-download, and create-opportunity flows remain protected by backend RBAC.
 
@@ -146,7 +146,7 @@ In-app notifications are created (best-effort, never blocking the underlying act
 
 - **Students** — a professor replied to your question; your application was accepted/rejected.
 - **Professors** — a new question on one of your opportunities; a new application (noting attached documents); your account was approved.
-- **Admins** — a new professor signup is pending approval.
+- **Admins** — a UTCN account outside the student/professor email domains signed in and is pending approval.
 
 Each notification carries a `type` and a `link_url` so clicking it deep-links to the relevant page (opportunity detail, My Opportunities, professor questions, admin dashboard). The header bell shows an unread count and a dropdown; a dedicated `/notifications` page lists everything with read/unread states, mark-as-read, mark-all-read, and delete. Notifications are strictly scoped to the owner — users can only read or modify their own (`GET/PATCH/DELETE /api/notifications...`).
 
@@ -185,7 +185,7 @@ Legacy rows that still contain old base64 JSON in `cv_file` or `transcript_file`
 
 ## Auth, Cookies, And CSRF
 
-Login calls `POST /api/login` with email, password, and the selected role. The backend verifies the password, rejects role mismatches before issuing a cookie, rejects unapproved professors, signs a JWT with `JWT_SECRET`, and sets it in an `HttpOnly` cookie.
+Students and professors sign in only with their UTCN Microsoft account (see below); there is no public signup. `POST /api/login` (email and password) is a break-glass entry for the **admin** account only: any other account gets `403`. Both paths sign a JWT with `JWT_SECRET` and set it in an `HttpOnly` cookie.
 
 Cookie behavior:
 
@@ -203,7 +203,28 @@ CSRF behavior:
 - All `POST`, `PATCH`, and `DELETE` requests must send `X-CSRF-Token`.
 - `GET`, `HEAD`, `OPTIONS`, and health checks do not require CSRF.
 - The frontend `apiFetch` helper fetches and sends the token automatically.
-- Login, signup, and logout use the same CSRF flow as other state-changing requests.
+- Admin login and logout use the same CSRF flow as other state-changing requests. The Microsoft routes are `GET` redirects protected by `state`, PKCE, and nonce instead.
+
+### Microsoft sign-in (UTCN accounts)
+
+Students and staff can sign in with their `@utcluj.ro` Microsoft account. The app is an OpenID Connect client of the university's Keycloak (realm `UTEntraID`, run by SIA), which brokers the Entra ID login. The OIDC code is ported from the AIRi@UTCN website ([airi-utcn/ai-institute-site](https://github.com/airi-utcn/ai-institute-site), `web/src/lib/auth/`).
+
+Flow (`backend/routes/microsoftAuth.js`, `backend/services/oidc.js`):
+
+1. `GET /api/auth/microsoft/login?returnTo=/path` stores `state`, `nonce`, and the PKCE verifier in a 10-minute encrypted `HttpOnly` cookie (`tucn_ms_oidc`) and redirects to Keycloak with `kc_idp_hint=UTAzure`, which sends the user straight to the Microsoft login.
+2. `GET /api/auth/microsoft/callback` checks `state`, exchanges the code, and verifies the ID token signature (realm JWKS, RS256), issuer (which pins the UTCN Keycloak realm), audience, and nonce.
+3. The email must be `utcluj.ro` or a subdomain (`AUTH_ALLOWED_EMAIL_DOMAINS`). Look-alike domains such as `utcluj.ro.evil.com` are rejected.
+4. The user is found by Keycloak subject (`sub`, stable for each Microsoft account), else linked by email to an existing account, else created. The role comes from the **exact** email domain and is re-applied at every sign-in:
+   - `AUTH_STUDENT_EMAIL_DOMAINS` (default `student.utcluj.ro`): approved student, can apply but not publish (this includes PhD students);
+   - `AUTH_PROFESSOR_EMAIL_DOMAINS` (default `cs.utcluj.ro,campus.utcluj.ro`): approved professor, can publish immediately;
+   - any other UTCN email: professor awaiting manual admin approval (admins are notified). Once approved, the approval is kept on later sign-ins.
+
+   Admins are never changed. Subdomains such as `lab.cs.utcluj.ro` do not count as professor domains.
+5. The normal `tucn_auth` session cookie is set and the browser returns to `returnTo` (relative paths only). Unapproved accounts get no session and see a "waiting for approval" message.
+
+Errors come back as `/login?authError=<code>` (`domain`, `pending`, `state`, `access_denied`, `conflict`, `config`, `auth`). `GET /api/auth/providers` tells the login page whether to show the button; it is hidden when the client ID and secret are not configured. Accounts created through Microsoft have no password, so password login for them returns `401`.
+
+Keycloak setup (done by SIA): the client has the redirect URIs `https://ro.utcluj.ro/api/auth/microsoft/callback` and `http://localhost:3000/api/auth/microsoft/callback`. Running the Docker stack locally on port 8080 needs `http://localhost:8080/...` added by SIA. Set `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, and `AUTH_URL`. `AUTH_OIDC_ISSUER` (default `https://auth.sia.utcluj.ro/realms/UTEntraID`) and `AUTH_IDP_HINT` (default `UTAzure`) only need changing if SIA changes the realm or the provider alias.
 
 Credentialed CORS uses an allowlist from `CORS_ORIGIN`. Multiple origins are comma-separated. Requests proxied through the frontend Nginx `/api` path are also allowed when `Origin` matches the forwarded public host. Unknown cross-site origins are rejected; requests with no `Origin` header are allowed for server-to-server checks.
 
@@ -219,10 +240,10 @@ Passwords and password hashes are never returned by the API.
 ## Backend Architecture
 
 - **Express API** (`backend/index.js`) mounts feature routers under both `/` and `/api`, with `helmet`, credentialed CORS, `cookie-parser`, JSON/body limits, and the CSRF guard.
-- **Routes** (`backend/routes/`): `auth` (signup/login/logout/me), `admin` (approvals, user management), `opportunities` (public listing/detail, create/edit/delete), `applications` (apply, status updates, protected file downloads), `professorApplications` (review workspace: list/grouped/review/CSV export), `interviews` (availability slots, invites, scheduling, completion, ICS), `profile` (profile, avatar, documents, saved opportunities, my-opportunities), `professors` (public directory/profiles), `recommendations`, `notifications`, and `questions` (Q&A).
+- **Routes** (`backend/routes/`): `auth` (admin password login/logout/me), `microsoftAuth` (Microsoft sign-in), `admin` (approvals, user management), `opportunities` (public listing/detail, create/edit/delete), `applications` (apply, status updates, protected file downloads), `professorApplications` (review workspace: list/grouped/review/CSV export), `interviews` (availability slots, invites, scheduling, completion, ICS), `profile` (profile, avatar, documents, saved opportunities, my-opportunities), `professors` (public directory/profiles), `recommendations`, `notifications`, and `questions` (Q&A).
 - **Persistence** (`backend/db.js`): SQLite accessed through small promisified `run`/`get`/`all` helpers. `initDb()` creates every table with `CREATE TABLE IF NOT EXISTS` on boot and runs **idempotent runtime schema repair** (`ensureApplicationFileColumns`, `ensureUserProfileColumns`, `ensureOpportunityColumns`, `ensureOpportunityQuestionColumns`) that `ALTER TABLE ... ADD COLUMN` only when a column is missing. Schema changes are additive and never reset or drop data.
 - **Storage service** (`backend/services/storage.js`): an S3-compatible client for production/MinIO plus a local-filesystem provider used by tests; both expose the same put/get/delete interface and keep credentials backend-only.
-- **Validation** (`backend/utils/validation.js`): pure validators (`validateSignup`, `validateLogin`, `validateOpportunity`, `validateApplication`, `validateStatusUpdate`, `validateQuestion`, `validateQuestionAnswer`) plus `asString`/`cleanUser` helpers.
+- **Validation** (`backend/utils/validation.js`): pure validators (`validateLogin`, `validateOpportunity`, `validateApplication`, `validateStatusUpdate`, `validateQuestion`, `validateQuestionAnswer`) plus `asString`/`cleanUser` helpers.
 - **SQL migrations** (`backend/migrations/`) mirror the runtime schema for the Docker migrations service; the API itself bootstraps via `initDb()`.
 
 ## Frontend Architecture
@@ -246,7 +267,7 @@ Pages and key components:
 | `/professors` | Professors directory (`professors/ProfessorsDirectory`) |
 | `/professors/:id` | Professor profile (`professors/ProfessorProfile`) |
 | `/notifications` | Notifications page (`common/NotificationsPage`) |
-| `/login` | Login / signup (`LoginView`); `?role=professor&signup=1` preselects professor signup |
+| `/login` | Microsoft sign-in (`LoginView`); `/admin` shows the admin password form |
 
 The browse page also renders a "Recommended for you" strip (`common/RecommendedForYou`) for logged-in students.
 
@@ -258,10 +279,12 @@ Shared chrome: `Header` (role-aware navigation + notifications), `Footer` (Quick
 |---|---|---|
 | `GET` | `/api/health` | Public |
 | `GET` | `/api/csrf-token` | Public |
-| `POST` | `/api/signup` | Public, student/professor only, CSRF required |
-| `POST` | `/api/login` | Public, CSRF required |
+| `POST` | `/api/login` | Admin accounts only (break-glass), CSRF required |
 | `POST` | `/api/logout` | CSRF required |
 | `GET` | `/api/me` | Authenticated |
+| `GET` | `/api/auth/providers` | Public; whether Microsoft sign-in is configured |
+| `GET` | `/api/auth/microsoft/login` | Public; redirects to Microsoft |
+| `GET` | `/api/auth/microsoft/callback` | Public; validated by `state`, PKCE, and ID token checks |
 | `GET` | `/api/opportunities` | Public |
 | `GET` | `/api/opportunities/:id` | Public safe opportunity detail |
 | `POST` | `/api/opportunities` | Approved professor only, CSRF required |
@@ -491,7 +514,7 @@ MinIO runs as the `minio` service with its console at [http://localhost:9001](ht
 cd backend
 npm install
 npm run smoke
-npm test        # emails against a local fake SMTP server
+npm test        # Microsoft sign-in and emails, against local fake OIDC and SMTP servers
 
 cd ../tucn-research-opportunities
 npm run lint
