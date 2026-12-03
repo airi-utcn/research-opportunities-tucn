@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js",
+    "dev": "node --watch index.js",
     "migrate": "knex migrate:latest --knexfile knexfile.js",
     "seed-admin": "node seed-admin.js",
     "check-authors": "node scripts/check-opportunity-authors.js",
