@@ -260,8 +260,9 @@ local images identified in `state.json`, including the
 When reclaiming Docker space, preserve the current and previous image IDs and
 any pending rollback pair. Avoid broad pruning while deployment is active.
 
-- **No release in GHCR.** Check that a PR was merged into `main`, every
-  required check passed, and the run's commit is still `main` HEAD. Fix
+- **No release in GHCR.** The `:production` tag first appears after an eligible PR
+  is merged and its publish job succeeds. Check that every required check
+  passed and the run's commit is still `main` HEAD. Fix
   package access before retrying an eligible run. A new approved PR can
   produce a fresh release if the tested artifacts have expired.
 - **Unauthorized or inaccessible GHCR.** Verify root's Docker login and
