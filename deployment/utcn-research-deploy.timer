@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for approved UTCN Research Opportunities releases every two minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+AccuracySec=5s
+RandomizedDelaySec=15s
+Unit=utcn-research-deploy.service
+
+[Install]
+WantedBy=timers.target

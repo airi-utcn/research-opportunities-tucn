@@ -1,0 +1,229 @@
+name: CI and publish
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: research-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_ROOT: ghcr.io/airi-utcn/research-opportunities-tucn
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run smoke
+        env:
+          SMTP_HOST: ''
+
+  frontend:
+    name: Frontend checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tucn-research-opportunities
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tucn-research-opportunities/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  deployment:
+    name: Deployment checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: |
+          for script in deployment/*.sh; do bash -n "$script" || exit; done
+          python3 -B -m unittest discover -s deployment/tests -v
+          sudo install -D -m 755 deployment/pull-deploy.sh /usr/local/lib/utcn-research-deploy/pull-deploy.sh
+          systemd-analyze verify --man=no --recursive-errors=no "$PWD"/deployment/utcn-research-deploy.{service,timer}
+
+  merge:
+    name: Verify merged PR
+    needs: [backend, frontend, deployment]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.forced == false && github.event.created == false && github.repository == 'airi-utcn/research-opportunities-tucn'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.merge.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: merge
+        run: python3 deployment/merged_pr.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  integration:
+    name: Image integration smoke (${{ matrix.arch }})
+    needs: [backend, frontend, deployment, merge]
+    if: ${{ !cancelled() && needs.backend.result == 'success' && needs.frontend.result == 'success' && needs.deployment.result == 'success' && (needs.merge.result == 'success' || needs.merge.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build both images for the runner architecture
+        env:
+          PLATFORM: linux/${{ matrix.arch }}
+        run: |
+          source_label="org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          revision_label="org.opencontainers.image.revision=$GITHUB_SHA"
+          docker build --platform "$PLATFORM" --label "$source_label" --label "$revision_label" -t utcn-research-ci/api:tested backend
+          docker build --platform "$PLATFORM" --label "$source_label" --label "$revision_label" -t utcn-research-ci/frontend:tested tucn-research-opportunities
+      - name: Smoke test through Nginx and against MinIO
+        run: deployment/smoke-release.sh utcn-research-ci/api:tested utcn-research-ci/frontend:tested
+      - name: Archive the exact tested images
+        if: needs.merge.outputs.eligible == 'true'
+        run: docker image save --output "$RUNNER_TEMP/tested-images.tar" utcn-research-ci/api:tested utcn-research-ci/frontend:tested
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.merge.outputs.eligible == 'true'
+        with:
+          name: tested-images-${{ github.sha }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/tested-images.tar
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    name: Publish and promote production release
+    needs: [merge, integration]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.merge.outputs.eligible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: research-opportunities-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: tested-images-${{ github.sha }}-*
+          path: ${{ runner.temp }}/tested
+      - uses: oras-project/setup-oras@5e2f2482b30b0cb3e14e67f89a80c88c659a7c63 # v2.0.3
+        with:
+          url: https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_amd64.tar.gz
+          checksum: d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+      - name: Publish both tested images and promote the release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          current_main() {
+            gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha'
+          }
+
+          head=$(current_main)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo 'Main advanced. Skipping publication.'
+            exit 0
+          fi
+
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # Each attempt gets its own SHA-specific tags. Only production moves.
+          tag="sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          resolve() {
+            local digest
+            digest=$(oras resolve --registry-config "$DOCKER_CONFIG/config.json" "$1") || return
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+            printf '%s\n' "$digest"
+          }
+          declare -A digests
+          for arch in amd64 arm64; do
+            docker image load --input "tested/tested-images-$GITHUB_SHA-$arch/tested-images.tar"
+            for service in api frontend; do
+              local_image="utcn-research-ci/$service:tested"
+              revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$local_image")
+              platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$local_image")
+              [[ "$revision" == "$GITHUB_SHA" && "$platform" == "linux/$arch" ]]
+              remote_image="$IMAGE_ROOT-$service:$tag-$arch"
+              docker tag "$local_image" "$remote_image"
+              docker push --platform "linux/$arch" "$remote_image"
+              digest=$(resolve "$remote_image")
+              digests["$service-$arch"]=$digest
+            done
+          done
+          for service in api frontend; do
+            repo="$IMAGE_ROOT-$service"
+            docker buildx imagetools create --tag "$repo:$tag" \
+              "$repo@${digests[$service-amd64]}" "$repo@${digests[$service-arm64]}"
+          done
+          api_digest=$(resolve "$IMAGE_ROOT-api:$tag")
+          frontend_digest=$(resolve "$IMAGE_ROOT-frontend:$tag")
+          jq -n --arg commit "$GITHUB_SHA" --arg api "$IMAGE_ROOT-api@$api_digest" \
+            --arg frontend "$IMAGE_ROOT-frontend@$frontend_digest" \
+            '{schema: 1, commit: $commit, images: {api: $api, frontend: $frontend}}' > release.json
+
+          release="$IMAGE_ROOT-release"
+          oras push --registry-config "$DOCKER_CONFIG/config.json" \
+            --artifact-type application/vnd.airi-utcn.research-release.v1 \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            "$release:$tag" release.json:application/json
+          release_digest=$(resolve "$release:$tag")
+
+          head=$(current_main)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo 'Main advanced during publication. Leaving the production pointer unchanged.'
+            exit 0
+          fi
+          oras tag --registry-config "$DOCKER_CONFIG/config.json" "$release@$release_digest" production

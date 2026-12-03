@@ -1,6 +1,10 @@
 # Exclude node_modules from build context to avoid copying host-native binaries
 node_modules
 .env
+.env.*
+**/*.sqlite*
+**/*.db*
+.local-storage
 dist
 build
 coverage

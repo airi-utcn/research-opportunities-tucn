@@ -1,10 +1,10 @@
 # Multi-stage build: build the Vite app, then serve with nginx
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 WORKDIR /app
 
 # Install dependencies
 COPY package.json package-lock.json* ./
-RUN npm ci --silent || npm install --silent
+RUN npm ci --no-audit --no-fund
 
 # Copy source and build
 COPY . .

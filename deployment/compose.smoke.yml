@@ -1,0 +1,21 @@
+# For the disposable CI project only.
+services:
+  api:
+    platform: ${RESEARCH_SMOKE_PLATFORM:?Set the smoke container platform}
+    environment:
+      SMTP_HOST: ""
+      SMTP_USERNAME: ""
+      SMTP_PASSWORD: ""
+  frontend:
+    platform: ${RESEARCH_SMOKE_PLATFORM}
+    ports: !reset []
+  minio:
+    image: ${RESEARCH_SMOKE_MINIO_IMAGE:?Set the disposable MinIO smoke image}
+    platform: ${RESEARCH_SMOKE_PLATFORM}
+    ports: !reset []
+  createbuckets:
+    image: ${RESEARCH_SMOKE_MINIO_IMAGE:?Set the disposable MinIO smoke image}
+    platform: ${RESEARCH_SMOKE_PLATFORM}
+networks:
+  tucn-net:
+    internal: true

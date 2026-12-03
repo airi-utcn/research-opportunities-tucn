@@ -442,6 +442,9 @@ node scripts/check-opportunity-authors.js --repair   # relink by author name
 
 ## Docker
 
+For pull-based releases to the existing university VM, see the [automatic
+deployment guide](deployment/README.md).
+
 From the repository root:
 
 ```bash

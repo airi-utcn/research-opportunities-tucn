@@ -1,0 +1,8 @@
+# Apply after the existing VM Compose files. Keep the project's infrastructure configuration.
+services:
+  api:
+    image: ${RESEARCH_API_IMAGE:?Set RESEARCH_API_IMAGE through the deployment updater}
+    build: !reset null
+  frontend:
+    image: ${RESEARCH_FRONTEND_IMAGE:?Set RESEARCH_FRONTEND_IMAGE through the deployment updater}
+    build: !reset null

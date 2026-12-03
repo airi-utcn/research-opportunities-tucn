@@ -1,8 +1,11 @@
 .DS_Store
 .env
+.env.*
+!.env.example
 backend/.env
 docker-backups/
 *.sqlite
+*.sqlite-*
 node_modules/
 dist/
 build/

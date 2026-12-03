@@ -1,0 +1,19 @@
+[Unit]
+Description=Pull and deploy the tested UTCN Research Opportunities image pair
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/utcn-research-deploy.env
+ExecStart=/usr/local/lib/utcn-research-deploy/pull-deploy.sh
+StateDirectory=utcn-research-deploy
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=35min
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=full
+StandardOutput=journal
+StandardError=journal
