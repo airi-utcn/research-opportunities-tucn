@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { getMicrosoftAuthConfig, AuthConfigurationError, emailMatchesDomains, emailDomainIs, safeReturnTo } = require('../services/oidc');
 
-const KEYS = ['AUTH_MICROSOFT_TENANT_ID', 'AUTH_OIDC_ISSUER', 'AUTH_CLIENT_ID', 'AUTH_CLIENT_SECRET', 'AUTH_URL',
+const KEYS = ['AUTH_OIDC_ISSUER', 'AUTH_IDP_HINT', 'AUTH_CLIENT_ID', 'AUTH_CLIENT_SECRET', 'AUTH_URL',
   'PUBLIC_APP_URL', 'AUTH_REDIRECT_URI', 'AUTH_ALLOWED_EMAIL_DOMAINS', 'AUTH_STUDENT_EMAIL_DOMAINS', 'AUTH_PROFESSOR_EMAIL_DOMAINS'];
 
 function withEnv(values, fn) {
@@ -27,15 +27,15 @@ test('a partial configuration is an error, not a silent fallback', () => {
   });
 });
 
-test('the tenant ID produces the tenant-specific issuer and production redirect URI', () => {
+test('the client ID and secret alone use the UTCN Keycloak realm, the Entra ID hint and the production redirect URI', () => {
   withEnv({
-    AUTH_MICROSOFT_TENANT_ID: '11111111-2222-3333-4444-555555555555',
     AUTH_CLIENT_ID: 'client',
     AUTH_CLIENT_SECRET: 'secret',
     AUTH_URL: 'https://ro.utcluj.ro/',
   }, () => {
     const config = getMicrosoftAuthConfig();
-    assert.equal(config.issuer, 'https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0');
+    assert.equal(config.issuer, 'https://auth.sia.utcluj.ro/realms/UTEntraID');
+    assert.equal(config.idpHint, 'UTAzure');
     assert.equal(config.redirectUri, 'https://ro.utcluj.ro/api/auth/microsoft/callback');
     assert.deepEqual(config.allowedEmailDomains, ['utcluj.ro']);
     assert.deepEqual(config.studentEmailDomains, ['student.utcluj.ro']);

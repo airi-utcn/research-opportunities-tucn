@@ -1,5 +1,5 @@
-// End-to-end tests for Microsoft (Entra ID) sign-in against a local fake OIDC
-// provider. Run with: npm test
+// End-to-end tests for UTCN sign-in (Entra ID through Keycloak) against a local
+// fake OIDC provider. Run with: npm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -36,7 +36,7 @@ function startFakeProvider() {
         res.end(JSON.stringify(body));
       };
 
-      if (url.pathname === '/tenant/v2.0/.well-known/openid-configuration') {
+      if (url.pathname === '/realms/UTEntraID/.well-known/openid-configuration') {
         return json(200, {
           issuer,
           authorization_endpoint: `${issuer}/authorize`,
@@ -44,11 +44,11 @@ function startFakeProvider() {
           jwks_uri: `${issuer}/keys`,
         });
       }
-      if (url.pathname === '/tenant/v2.0/keys') {
+      if (url.pathname === '/realms/UTEntraID/keys') {
         const jwk = await jose.exportJWK(signingKey.publicKey);
         return json(200, { keys: [{ ...jwk, kid: 'test-key', alg: 'RS256', use: 'sig' }] });
       }
-      if (url.pathname === '/tenant/v2.0/token' && req.method === 'POST') {
+      if (url.pathname === '/realms/UTEntraID/token' && req.method === 'POST') {
         let raw = '';
         for await (const chunk of req) raw += chunk;
         const form = new URLSearchParams(raw);
@@ -76,7 +76,7 @@ function startFakeProvider() {
       json(404, { error: 'not_found' });
     });
     provider.listen(0, '127.0.0.1', () => {
-      issuer = `http://127.0.0.1:${provider.address().port}/tenant/v2.0`;
+      issuer = `http://127.0.0.1:${provider.address().port}/realms/UTEntraID`;
       resolve();
     });
   });
@@ -131,6 +131,7 @@ async function signIn(claims, { returnTo, tamper = {} } = {}) {
   assert.equal(authorize.origin + authorize.pathname, `${issuer}/authorize`);
   assert.equal(authorize.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(authorize.searchParams.get('redirect_uri'), REDIRECT_URI);
+  assert.equal(authorize.searchParams.get('kc_idp_hint'), 'UTAzure');
 
   const code = crypto.randomBytes(16).toString('hex');
   issuedCodes.set(code, {
@@ -160,8 +161,8 @@ async function me(jar) {
   return res.ok ? (await res.json()).user : null;
 }
 
-const claimsFor = (email, oid, name = 'Test User') => ({
-  oid, sub: `sub-${oid}`, email, preferred_username: email, name, tid: 'tenant',
+const claimsFor = (email, sub, name = 'Test User') => ({
+  sub, email, preferred_username: email, name,
 });
 
 before(async () => {
@@ -181,7 +182,6 @@ before(async () => {
       LOCAL_STORAGE_DIR: path.join(os.tmpdir(), `tucn-sso-uploads-${process.pid}`),
       ADMIN_INITIAL_PASSWORD: '',
       AUTH_OIDC_ISSUER: issuer,
-      AUTH_MICROSOFT_TENANT_ID: '',
       AUTH_CLIENT_ID: CLIENT_ID,
       AUTH_CLIENT_SECRET: CLIENT_SECRET,
       AUTH_URL: API,
@@ -221,7 +221,7 @@ test('reports the Microsoft provider as enabled', async () => {
 
 test('a student account is created, approved and signed in, then returned to the page', async () => {
   const { jar, location } = await signIn(
-    claimsFor('Ana.Pop@student.utcluj.ro', 'oid-student-1', 'Ana Pop'),
+    claimsFor('Ana.Pop@student.utcluj.ro', 'kc-student-1', 'Ana Pop'),
     { returnTo: '/opportunities/7' }
   );
   assert.equal(location, `${API}/opportunities/7`);
@@ -233,33 +233,33 @@ test('a student account is created, approved and signed in, then returned to the
   assert.equal(user.name, 'Ana Pop');
 
   // Second sign-in finds the same account by Microsoft object ID.
-  const again = await signIn(claimsFor('ana.pop@student.utcluj.ro', 'oid-student-1'));
+  const again = await signIn(claimsFor('ana.pop@student.utcluj.ro', 'kc-student-1'));
   assert.equal((await me(again.jar)).id, user.id);
   assert.equal(again.location, `${API}/login`, 'default returnTo lets the SPA pick the home view');
 });
 
 test('a cs.utcluj.ro account is an approved professor straight away', async () => {
-  const { jar } = await signIn(claimsFor('ion.ionescu@cs.utcluj.ro', 'oid-prof-1', 'Ion Ionescu'));
+  const { jar } = await signIn(claimsFor('ion.ionescu@cs.utcluj.ro', 'kc-prof-1', 'Ion Ionescu'));
   const user = await me(jar);
   assert.equal(user.role, 'professor');
   assert.equal(user.approved, true);
 });
 
 test('a campus.utcluj.ro account is also an approved professor', async () => {
-  const { jar } = await signIn(claimsFor('elena.marin@campus.utcluj.ro', 'oid-prof-campus', 'Elena Marin'));
+  const { jar } = await signIn(claimsFor('elena.marin@campus.utcluj.ro', 'kc-prof-campus', 'Elena Marin'));
   const user = await me(jar);
   assert.equal(user.role, 'professor');
   assert.equal(user.approved, true);
 });
 
 test('a subdomain of cs.utcluj.ro is not treated as a professor domain', async () => {
-  const { location } = await signIn(claimsFor('x@lab.cs.utcluj.ro', 'oid-lab'));
+  const { location } = await signIn(claimsFor('x@lab.cs.utcluj.ro', 'kc-lab'));
   assert.equal(location, `${API}/login?authError=pending`);
 });
 
 test('another UTCN account needs manual approval: no session, admins notified, then allowed', async () => {
   const admin = await sql('run', "INSERT INTO users (name,email,role,approved) VALUES ('Admin','admin-sso@utcluj.ro','admin',1)");
-  const { jar, location } = await signIn(claimsFor('secretariat@utcluj.ro', 'oid-staff-1', 'Secretariat'));
+  const { jar, location } = await signIn(claimsFor('secretariat@utcluj.ro', 'kc-staff-1', 'Secretariat'));
   assert.equal(location, `${API}/login?authError=pending`);
   assert.equal(await me(jar), null);
 
@@ -271,7 +271,7 @@ test('another UTCN account needs manual approval: no session, admins notified, t
   // After an admin approves the account, the approval survives later sign-ins.
   await sql('run', "UPDATE users SET approved = 1 WHERE email = 'secretariat@utcluj.ro'");
   for (let i = 0; i < 2; i += 1) {
-    const approved = await signIn(claimsFor('secretariat@utcluj.ro', 'oid-staff-1'));
+    const approved = await signIn(claimsFor('secretariat@utcluj.ro', 'kc-staff-1'));
     assert.equal((await me(approved.jar)).role, 'professor');
   }
 });
@@ -279,11 +279,11 @@ test('another UTCN account needs manual approval: no session, admins notified, t
 test('an existing password account is linked by email, and password login is now admin-only', async () => {
   const hash = bcrypt.hashSync('correct horse battery', 4);
   await sql('run', "INSERT INTO users (name,email,role,password,approved) VALUES ('Maria','maria@utcluj.ro','professor',?,1)", [hash]);
-  const { jar } = await signIn(claimsFor('maria@utcluj.ro', 'oid-maria'));
+  const { jar } = await signIn(claimsFor('maria@utcluj.ro', 'kc-maria'));
   assert.equal((await me(jar)).role, 'professor', 'an admin-approved account outside the role domains keeps its role');
 
   const [row] = await sql('all', "SELECT auth_provider, external_id FROM users WHERE email = 'maria@utcluj.ro'");
-  assert.deepEqual({ ...row }, { auth_provider: 'microsoft', external_id: 'oid-maria' });
+  assert.deepEqual({ ...row }, { auth_provider: 'microsoft', external_id: 'kc-maria' });
 
   const login = await passwordLogin('maria@utcluj.ro', 'correct horse battery');
   assert.equal(login.status, 403);
@@ -293,12 +293,12 @@ test('an existing password account is linked by email, and password login is now
 test('the email domain is re-applied on every sign-in', async () => {
   // A PhD student previously approved as a professor becomes a student.
   await sql('run', "INSERT INTO users (name,email,role,approved) VALUES ('PhD','phd@student.utcluj.ro','professor',1)");
-  let session = await signIn(claimsFor('phd@student.utcluj.ro', 'oid-phd'));
+  let session = await signIn(claimsFor('phd@student.utcluj.ro', 'kc-phd'));
   assert.equal((await me(session.jar)).role, 'student');
 
   // A cs.utcluj.ro account that was a student or pending becomes an approved professor.
   await sql('run', "INSERT INTO users (name,email,role,approved) VALUES ('Cs','cs.person@cs.utcluj.ro','student',1)");
-  session = await signIn(claimsFor('cs.person@cs.utcluj.ro', 'oid-cs-person'));
+  session = await signIn(claimsFor('cs.person@cs.utcluj.ro', 'kc-cs-person'));
   assert.deepEqual(
     { role: (await me(session.jar)).role, approved: (await me(session.jar)).approved },
     { role: 'professor', approved: true }
@@ -308,7 +308,7 @@ test('the email domain is re-applied on every sign-in', async () => {
 test('an admin keeps the admin role and can still use the break-glass password login', async () => {
   const hash = bcrypt.hashSync('admin-password-123', 4);
   await sql('run', "INSERT INTO users (name,email,role,password,approved) VALUES ('Boss','boss@cs.utcluj.ro','admin',?,1)", [hash]);
-  const { jar } = await signIn(claimsFor('boss@cs.utcluj.ro', 'oid-boss'));
+  const { jar } = await signIn(claimsFor('boss@cs.utcluj.ro', 'kc-boss'));
   assert.equal((await me(jar)).role, 'admin');
   assert.equal((await passwordLogin('boss@cs.utcluj.ro', 'admin-password-123')).status, 200);
 });
@@ -325,7 +325,7 @@ test('public signup no longer exists', async () => {
 });
 
 test('a different Microsoft identity cannot take over a linked email', async () => {
-  const { jar, location } = await signIn(claimsFor('maria@utcluj.ro', 'oid-someone-else'));
+  const { jar, location } = await signIn(claimsFor('maria@utcluj.ro', 'kc-someone-else'));
   assert.equal(location, `${API}/login?authError=conflict`);
   assert.equal(await me(jar), null);
 });
@@ -336,7 +336,7 @@ test('password login for an SSO-only account fails cleanly instead of crashing',
 
 test('rejects emails outside utcluj.ro, including look-alike domains', async () => {
   for (const email of ['someone@gmail.com', 'someone@utcluj.ro.evil.com', 'someone@notutcluj.ro']) {
-    const { jar, location } = await signIn(claimsFor(email, `oid-${email}`));
+    const { jar, location } = await signIn(claimsFor(email, `kc-${email}`));
     assert.equal(location, `${API}/login?authError=domain`, email);
     assert.equal(await me(jar), null);
   }
@@ -345,11 +345,11 @@ test('rejects emails outside utcluj.ro, including look-alike domains', async () 
 });
 
 test('rejects a tampered state, a wrong nonce and a token from another issuer', async () => {
-  const claims = claimsFor('x@student.utcluj.ro', 'oid-x');
+  const claims = claimsFor('x@student.utcluj.ro', 'kc-x');
   assert.equal((await signIn(claims, { tamper: { state: 'forged' } })).location, `${API}/login?authError=state`);
   assert.equal((await signIn(claims, { tamper: { nonce: 'forged' } })).location, `${API}/login?authError=auth`);
   assert.equal(
-    (await signIn(claims, { tamper: { issuer: 'https://login.microsoftonline.com/other-tenant/v2.0' } })).location,
+    (await signIn(claims, { tamper: { issuer: 'https://auth.sia.utcluj.ro/realms/other-realm' } })).location,
     `${API}/login?authError=auth`
   );
 });
@@ -361,7 +361,7 @@ test('a callback without the transaction cookie is rejected', async () => {
 
 test('an external returnTo is ignored', async () => {
   for (const returnTo of ['//evil.example/x', 'https://evil.example/', '/api/admin/users']) {
-    const { location } = await signIn(claimsFor('y@student.utcluj.ro', 'oid-y'), { returnTo });
+    const { location } = await signIn(claimsFor('y@student.utcluj.ro', 'kc-y'), { returnTo });
     assert.equal(location, `${API}/login`, returnTo);
   }
 });

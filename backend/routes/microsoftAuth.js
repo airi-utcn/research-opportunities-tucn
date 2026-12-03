@@ -39,7 +39,7 @@ const ssoLimiter = rateLimit({
 function oidcCookieOptions() {
   return {
     ...baseCookieOptions(),
-    // Must be sent on the top-level redirect back from login.microsoftonline.com.
+    // Must be sent on the top-level redirect back from the identity provider.
     sameSite: 'lax',
     httpOnly: true,
     path: OIDC_COOKIE_PATH,

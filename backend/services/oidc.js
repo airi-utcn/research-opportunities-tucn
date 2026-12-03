@@ -1,17 +1,22 @@
 /**
- * Microsoft Entra ID (OIDC) sign-in for UTCN accounts.
+ * Sign-in with UTCN Microsoft (Entra ID) accounts.
+ *
+ * The app is an OpenID Connect client of the university's Keycloak (realm
+ * UTEntraID, run by SIA), which brokers the Entra ID login. `kc_idp_hint`
+ * sends users straight to the Entra ID identity provider instead of the
+ * Keycloak login page.
  *
  * Ported from the AIRi@UTCN website (airi-utcn/ai-institute-site,
- * web/src/lib/auth/oidc.js and config.js), reduced to the Entra ID path:
- * authorization-code flow with PKCE, state and nonce, and local verification
- * of the ID token against the tenant's JWKS before any claim is trusted.
- *
- * Configuration uses the same variable names as the AIRI site so both servers
- * can be operated the same way.
+ * web/src/lib/auth/oidc.js and config.js): authorization-code flow with PKCE,
+ * state and nonce, and local verification of the ID token against the
+ * issuer's JWKS before any claim is trusted.
  */
 
 const crypto = require('crypto');
 
+const DEFAULT_ISSUER = 'https://auth.sia.utcluj.ro/realms/UTEntraID';
+// Alias of the Entra ID identity provider inside that Keycloak realm.
+const DEFAULT_IDP_HINT = 'UTAzure';
 const METADATA_TTL_MS = 60 * 60 * 1000;
 const metadataCache = new Map();
 const jwksCache = new Map();
@@ -59,20 +64,13 @@ function getPublicBaseUrl() {
  * partially configured, so a deployment mistake is loud rather than silent.
  */
 function getMicrosoftAuthConfig() {
-  const tenantId = clean(process.env.AUTH_MICROSOFT_TENANT_ID);
-  // AUTH_OIDC_ISSUER is an override used by the automated tests; production
-  // derives the tenant-specific issuer from AUTH_MICROSOFT_TENANT_ID.
-  const issuer = normaliseIssuer(
-    clean(process.env.AUTH_OIDC_ISSUER)
-      || (tenantId ? `https://login.microsoftonline.com/${tenantId}/v2.0` : '')
-  );
+  const issuer = normaliseIssuer(clean(process.env.AUTH_OIDC_ISSUER) || DEFAULT_ISSUER);
   const clientId = clean(process.env.AUTH_CLIENT_ID);
   const clientSecret = clean(process.env.AUTH_CLIENT_SECRET);
 
-  if (!issuer && !clientId && !clientSecret) return null;
+  if (!clientId && !clientSecret) return null;
 
   const missing = [];
-  if (!issuer) missing.push('AUTH_MICROSOFT_TENANT_ID');
   if (!clientId) missing.push('AUTH_CLIENT_ID');
   if (!clientSecret) missing.push('AUTH_CLIENT_SECRET');
   if (missing.length > 0) {
@@ -93,6 +91,7 @@ function getMicrosoftAuthConfig() {
     redirectUri: clean(process.env.AUTH_REDIRECT_URI) || `${baseUrl}/api/auth/microsoft/callback`,
     baseUrl,
     scopes: clean(process.env.AUTH_SCOPES) || 'openid profile email',
+    idpHint: clean(process.env.AUTH_IDP_HINT) || DEFAULT_IDP_HINT,
     prompt: clean(process.env.AUTH_PROMPT),
     providerLabel: clean(process.env.AUTH_PROVIDER_LABEL) || 'Continue with UTCN account',
     allowedEmailDomains,
@@ -126,7 +125,7 @@ async function getOidcMetadata(config) {
   if (normaliseIssuer(metadata.issuer) !== config.issuer) {
     throw new AuthFlowError(
       'config',
-      `Identity provider issuer mismatch: expected ${config.issuer}, got ${metadata.issuer}. Use the tenant ID (GUID), not a domain name.`
+      `Identity provider issuer mismatch: expected ${config.issuer}, got ${metadata.issuer}. Check AUTH_OIDC_ISSUER.`
     );
   }
   requiredEndpoint(metadata, 'authorization_endpoint');
@@ -157,6 +156,7 @@ function buildAuthorizationUrl({ config, metadata, state, nonce, codeChallenge }
   url.searchParams.set('nonce', nonce);
   url.searchParams.set('code_challenge', codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
+  url.searchParams.set('kc_idp_hint', config.idpHint);
   if (config.prompt) url.searchParams.set('prompt', config.prompt);
   return url;
 }
@@ -201,7 +201,7 @@ async function verifyIdToken({ config, metadata, tokens, nonce }) {
   let payload;
   try {
     const result = await jwtVerify(tokens.id_token, await jwksFor(metadata), {
-      // The issuer is tenant-specific, so this also pins the UTCN tenant.
+      // Pins the UTCN Keycloak realm, which only brokers the UTCN tenant.
       issuer: metadata.issuer,
       audience: config.clientId,
       algorithms: ['RS256'],
@@ -279,8 +279,9 @@ async function resolveAuthenticatedIdentity({ config, metadata, tokens, claims }
     || [givenName, familyName].filter(Boolean).join(' ')
     || email.split('@')[0];
 
-  // `oid` is the user's immutable object ID within the tenant.
-  const subject = clean(claims.oid || claims.sub);
+  // Keycloak's ID for the brokered Entra ID account, stable across sign-ins.
+  // (Keycloak does not pass Entra's `oid` through.)
+  const subject = clean(claims.sub);
   if (!subject) throw new AuthFlowError('auth', 'The ID token did not contain a subject');
 
   return { subject, email, name: name.slice(0, 120) };

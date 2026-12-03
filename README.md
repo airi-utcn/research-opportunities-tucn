@@ -207,14 +207,14 @@ CSRF behavior:
 
 ### Microsoft sign-in (UTCN accounts)
 
-Students and staff can sign in with their `@utcluj.ro` Microsoft account. The OIDC code is ported from the AIRi@UTCN website ([airi-utcn/ai-institute-site](https://github.com/airi-utcn/ai-institute-site), `web/src/lib/auth/`) and reuses the same Entra ID app registration.
+Students and staff can sign in with their `@utcluj.ro` Microsoft account. The app is an OpenID Connect client of the university's Keycloak (realm `UTEntraID`, run by SIA), which brokers the Entra ID login. The OIDC code is ported from the AIRi@UTCN website ([airi-utcn/ai-institute-site](https://github.com/airi-utcn/ai-institute-site), `web/src/lib/auth/`).
 
 Flow (`backend/routes/microsoftAuth.js`, `backend/services/oidc.js`):
 
-1. `GET /api/auth/microsoft/login?returnTo=/path` stores `state`, `nonce`, and the PKCE verifier in a 10-minute encrypted `HttpOnly` cookie (`tucn_ms_oidc`) and redirects to Microsoft.
-2. `GET /api/auth/microsoft/callback` checks `state`, exchanges the code, and verifies the ID token signature (tenant JWKS, RS256), issuer (which pins the UTCN tenant), audience, and nonce.
+1. `GET /api/auth/microsoft/login?returnTo=/path` stores `state`, `nonce`, and the PKCE verifier in a 10-minute encrypted `HttpOnly` cookie (`tucn_ms_oidc`) and redirects to Keycloak with `kc_idp_hint=UTAzure`, which sends the user straight to the Microsoft login.
+2. `GET /api/auth/microsoft/callback` checks `state`, exchanges the code, and verifies the ID token signature (realm JWKS, RS256), issuer (which pins the UTCN Keycloak realm), audience, and nonce.
 3. The email must be `utcluj.ro` or a subdomain (`AUTH_ALLOWED_EMAIL_DOMAINS`). Look-alike domains such as `utcluj.ro.evil.com` are rejected.
-4. The user is found by Microsoft object ID, else linked by email to an existing account, else created. The role comes from the **exact** email domain and is re-applied at every sign-in:
+4. The user is found by Keycloak subject (`sub`, stable for each Microsoft account), else linked by email to an existing account, else created. The role comes from the **exact** email domain and is re-applied at every sign-in:
    - `AUTH_STUDENT_EMAIL_DOMAINS` (default `student.utcluj.ro`): approved student, can apply but not publish (this includes PhD students);
    - `AUTH_PROFESSOR_EMAIL_DOMAINS` (default `cs.utcluj.ro,campus.utcluj.ro`): approved professor, can publish immediately;
    - any other UTCN email: professor awaiting manual admin approval (admins are notified). Once approved, the approval is kept on later sign-ins.
@@ -222,9 +222,9 @@ Flow (`backend/routes/microsoftAuth.js`, `backend/services/oidc.js`):
    Admins are never changed. Subdomains such as `lab.cs.utcluj.ro` do not count as professor domains.
 5. The normal `tucn_auth` session cookie is set and the browser returns to `returnTo` (relative paths only). Unapproved accounts get no session and see a "waiting for approval" message.
 
-Errors come back as `/login?authError=<code>` (`domain`, `pending`, `state`, `access_denied`, `conflict`, `config`, `auth`). `GET /api/auth/providers` tells the login page whether to show the button; it is hidden when the three IDs are not configured. Accounts created through Microsoft have no password, so password login for them returns `401`.
+Errors come back as `/login?authError=<code>` (`domain`, `pending`, `state`, `access_denied`, `conflict`, `config`, `auth`). `GET /api/auth/providers` tells the login page whether to show the button; it is hidden when the client ID and secret are not configured. Accounts created through Microsoft have no password, so password login for them returns `401`.
 
-Entra ID setup (on the existing airi.utcluj.ro app registration): add the Web redirect URIs `https://ro.utcluj.ro/api/auth/microsoft/callback` (plus `http://localhost:3000/...` or `http://localhost:8080/...` for local testing), and create a separate client secret for this app. Then set `AUTH_MICROSOFT_TENANT_ID` (the GUID), `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, and `AUTH_URL`.
+Keycloak setup (done by SIA): the client has the redirect URIs `https://ro.utcluj.ro/api/auth/microsoft/callback` and `http://localhost:3000/api/auth/microsoft/callback`. Running the Docker stack locally on port 8080 needs `http://localhost:8080/...` added by SIA. Set `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, and `AUTH_URL`. `AUTH_OIDC_ISSUER` (default `https://auth.sia.utcluj.ro/realms/UTEntraID`) and `AUTH_IDP_HINT` (default `UTAzure`) only need changing if SIA changes the realm or the provider alias.
 
 Credentialed CORS uses an allowlist from `CORS_ORIGIN`. Multiple origins are comma-separated. Requests proxied through the frontend Nginx `/api` path are also allowed when `Origin` matches the forwarded public host. Unknown cross-site origins are rejected; requests with no `Origin` header are allowed for server-to-server checks.
 
